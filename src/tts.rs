@@ -111,6 +111,8 @@ fn half(b: u16) -> f32 {
 impl Pack {
     fn read(bytes: Vec<u8>) -> Option<Pack> {
         let mut m = HashMap::new();
+        // only the byte matrices are kept; the file itself is let go
+        let mut kept: Vec<u8> = Vec::with_capacity(bytes.len() * 8 / 5);
         if bytes.get(..4)? != b"RVM1" {
             return None;
         }
@@ -127,26 +129,44 @@ impl Pack {
             let mat = match kind {
                 0 => Mat::Full { v: bytes.get(at..at + r * c * 4)?.chunks(4).map(f).collect() },
                 1 => Mat::Full { v: bytes.get(at..at + r * c * 2)?.chunks(2).map(|b| half(u16::from_le_bytes([b[0], b[1]]))).collect() },
+                3 => {
+                    // 4 bits per weight, every 32 of a row share a scale; opened into bytes once so that speaking stays fast
+                    let g = c / 32;
+                    let (sc, nib) = bytes.get(at..at + r * g * 2 + r * c / 2)?.split_at(r * g * 2);
+                    let (start, mut scale) = (kept.len(), Vec::with_capacity(r));
+                    for i in 0..r {
+                        let k: Vec<f32> = sc[i * g * 2..(i + 1) * g * 2].chunks(2).map(|b| half(u16::from_le_bytes([b[0], b[1]]))).collect();
+                        let row = &nib[i * c / 2..(i + 1) * c / 2];
+                        let top = row.chunks(16).zip(&k).map(|(b, k)| b.iter().map(|b| ((b & 15) as i32 - 8).abs().max(((b >> 4) as i32 - 8).abs())).max().unwrap_or(0) as f32 * k).fold(1e-9f32, f32::max) / 127.0;
+                        for (b, k) in row.chunks(16).zip(&k) {
+                            let open: [u8; 16] = std::array::from_fn(|q| ((q as f32 - 8.0) * k / top).round() as i8 as u8);
+                            kept.extend(b.iter().flat_map(|b| [open[(b & 15) as usize], open[(b >> 4) as usize]]));
+                        }
+                        scale.push(top);
+                    }
+                    Mat::Byte { rows: r, cols: c, scale, at: start }
+                }
+                4 => {
+                    // rows of bytes with one scale each, opened into floats once
+                    let body = bytes.get(at + r * 4..at + r * 4 + r * c)?;
+                    let k: Vec<f32> = bytes[at..at + r * 4].chunks(4).map(f).collect();
+                    Mat::Full { v: body.iter().enumerate().map(|(i, b)| *b as i8 as f32 * k[i / c]).collect() }
+                }
                 _ => {
-                    bytes.get(at..at + r * 4 + r * c)?;
-                    Mat::Byte { rows: r, cols: c, scale: bytes[at..at + r * 4].chunks(4).map(f).collect(), at: at + r * 4 }
+                    let start = kept.len();
+                    kept.extend_from_slice(bytes.get(at + r * 4..at + r * 4 + r * c)?);
+                    Mat::Byte { rows: r, cols: c, scale: bytes[at..at + r * 4].chunks(4).map(f).collect(), at: start }
                 }
             };
             at = up(at + match kind {
                 0 => r * c * 4,
                 1 => r * c * 2,
+                3 => r * c / 32 * 2 + r * c / 2,
                 _ => r * 4 + r * c,
             });
             m.insert(name, mat);
         }
-        Some(Pack { bytes, m })
-    }
-    /// Keeps the bytes only where the matrices still point into them.
-    fn slim(mut self) -> Pack {
-        if !self.m.values().any(|m| matches!(m, Mat::Byte { .. })) {
-            self.bytes = Vec::new();
-        }
-        self
+        Some(Pack { bytes: kept, m })
     }
     fn v(&self, n: &str) -> &[f32] {
         match self.m.get(n) {
@@ -306,7 +326,7 @@ impl Tts {
         let blocks = (0..).take_while(|i| gen.m.contains_key(&format!("b{i}.ada"))).count();
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8).div_ceil(2);
         let size = LAYERS * HEADS * CAP * HD;
-        Some(Tts { gen, dec: Pack::read(dec)?.slim(), words: Words::read(words)?, blocks, k: vec![0.0; size], v: vec![0.0; size], pos: 0, voice: 0, seed: 0x9E37_79B9_7F4A_7C15, threads })
+        Some(Tts { gen, dec: Pack::read(dec)?, words: Words::read(words)?, blocks, k: vec![0.0; size], v: vec![0.0; size], pos: 0, voice: 0, seed: 0x9E37_79B9_7F4A_7C15, threads })
     }
     /// Fewer threads while nobody waits for the words: the camera needs the processor then.
     pub fn hurry(&mut self, yes: bool) {

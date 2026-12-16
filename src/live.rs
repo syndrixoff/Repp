@@ -153,7 +153,6 @@ impl Live {
                 return;
             };
             s.model.store(1, SeqCst);
-            let (mut took, mut done) = (0.0f32, 0u32);
             loop {
                 let pic = {
                     let mut g = s.next.lock().unwrap();
@@ -167,13 +166,7 @@ impl Live {
                     f.reset();
                     continue;
                 }
-                let t = std::time::Instant::now();
                 let r = f.find(&pic);
-                took = took * 0.8 + t.elapsed().as_secs_f32() * 200.0;
-                done += 1;
-                if done % 20 == 0 {
-                    println!("pose: {took:.0} ms, {} pictures behind", s.behind.load(SeqCst) / 100);
-                }
                 let late = (s.count.load(SeqCst).saturating_sub(n)).min(KEEP as u64 - 1) * 100;
                 s.behind.store((s.behind.load(SeqCst) * 3 + late) / 4, SeqCst);
                 *s.found.lock().unwrap() = Some(r);

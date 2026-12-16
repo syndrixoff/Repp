@@ -2,7 +2,7 @@
 use repp_min::{exercise_db::rep_signal, pose::{Counter, Finder, Picture}};
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let d = "android/app/src/main/assets/models/";
+    let d = std::env::var("POSE_MODELS").unwrap_or("android/app/src/main/assets/models/".into());
     let t = std::time::Instant::now();
     let mut f = Finder::new(&std::fs::read(format!("{d}pose_detect.onnx")).unwrap(), &std::fs::read(format!("{d}pose_marks.onnx")).unwrap()).expect("models");
     println!("loaded in {:.2} s", t.elapsed().as_secs_f32());

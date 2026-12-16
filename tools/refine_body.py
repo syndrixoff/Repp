@@ -182,11 +182,23 @@ for pi, meshes in enumerate(parts):
         o = np.zeros((h, w)); o[on] = v
         return o
     # muscle borders: the region that weighs most nearby wins
+    # front of the pelvis, above the crease of the hip: lower abs in the middle, hip flexors (40) beside them, left and right alike
+    HIP = 40; ax = np.abs(P[:, 0]); out_x = abs(hip[0]) + .030; low, top = crotch + .012, hip[2] + .085
+    crease = low + (top - low) * ((ax - .012) / (out_x - .012)).clip(0, None) ** .85
+    pelvis = body & (fs > .4) & (P[:, 2] > crease) & (ax < out_x) & (S['nrm'][:, 1] < .05) & (P[:, 1] < hip[1] + .02) & (P[:, 2] < waist(P) + .03)
+    middle = pelvis & (ax < .014 + .042 * ((P[:, 2] - low) / (top - low)).clip(0, 1.2)); print('pelvis', pelvis.mean().round(4), 'hip', hip.round(3), 'crotch', round(float(crotch), 3))
+    right = np.median(P[look(0, suv) >= 64][:, 0]) > 0; side = 64 * ((P[:, 0] > 0) == right)
     for k in (0, 1):
-        ids, inv = np.unique(look(k, suv), return_inverse=True); inv = inv.ravel(); one = np.eye(len(ids), dtype='f4')[inv]
-        thigh = (P[:, 2] < hip[2] + np.where((np.abs(P[:, 0]) > .09) & (P[:, 1] > -.06), .12, .02)) & (P[:, 2] > knee[2] + .05) & body; one[np.ix_(thigh, ids % 64 == 0)] *= .0
+        now = look(k, suv).copy(); now[pelvis] = (HIP + side)[pelvis] if k == 0 else side[pelvis]   # the deep layer stays empty where nothing lies below
+        if k == 0: now[middle] = (21 + side)[middle]
+        ids, inv = np.unique(now, return_inverse=True); inv = inv.ravel(); one = np.eye(len(ids), dtype='f4')[inv]
+        thigh = (P[:, 2] < hip[2] + np.where((np.abs(P[:, 0]) > .09) & (P[:, 1] > -.06), .12, .02)) & (P[:, 2] > knee[2] + .05) & body; one[np.ix_(thigh, ids % 64 == 0)] *= .0; one[pelvis] = np.eye(len(ids), dtype='f4')[inv[pelvis]]
         knees = (P[:, 2] < knee[2] + .035 - .02 * np.clip(P[:, 1] / .05, -1, 1)) & (P[:, 2] > knee[2] - .12) & body; legs = np.isin(ids % 64, range(25, 35)); gone = one[:, legs].sum(1) * knees
         one[np.ix_(knees, legs)] = 0; one[:, np.argmax(ids % 64 == 0)] += gone
+        # under the clothes the map has holes: each takes the muscle nearest to it, so nothing black sits over a yellow muscle
+        was_id = now; hole = (was_id % 64 == 0) & (fs > .5) & body & (P[:, 2] > knee[2] + .05) & (P[:, 2] < 1.5)
+        have = body & (was_id % 64 != 0) & (P[:, 2] > knee[2] + .05)
+        if k == 0 and hole.any() and have.any(): one[hole] = one[have][cKDTree(P[have]).query(P[hole], workers=-1)[1]]
         won = ids[votes(Q, QN, QA, S, .0115, one, 200).argmax(1)]; new = np.where(head, L[k][on], won)
         L[k] = spread(put(new).astype('u1'), on)
         if k == 0: first = new

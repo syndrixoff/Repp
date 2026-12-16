@@ -16,10 +16,10 @@ use rig::{ease, Rig, L, LR, R};
 
 pub type Rgba = (u32, u32, Arc<[u8]>);
 
-const GROUPS: [&str; 40] = [
+const GROUPS: [&str; 41] = [
     "none", "pec_upper", "pec_mid", "delt_front", "delt_side", "delt_rear", "trap_upper", "trap_mid", "trap_lower", "lats", "teres", "infraspinatus", "rhomboids", "biceps", "brachialis", "brachioradialis", "triceps_long", "triceps_lateral",
     "triceps_medial", "forearm_flexors", "forearm_extensors", "abs", "obliques", "serratus", "erectors", "glute_max", "glute_med", "tfl", "rectus_femoris", "vastus_lateralis", "vastus_medialis", "sartorius", "adductors", "biceps_femoris",
-    "semitendinosus", "calf_gastroc", "calf_soleus", "tibialis", "peroneals", "neck",
+    "semitendinosus", "calf_gastroc", "calf_soleus", "tibialis", "peroneals", "neck", "hip_flexors",
 ];
 
 /// Plain names of the working muscles, main ones first.
@@ -490,6 +490,13 @@ pub struct Audit {
     pub finite: bool,
 }
 
+fn on_hip(st: &mut SkinStyle, main: bool) {
+    let g = GROUPS.iter().position(|x| *x == "hip_flexors").unwrap_or(0);
+    for k in [g, g + 64] {
+        (if main { &mut st.primary } else { &mut st.secondary })[k] = 1.0;
+    }
+}
+
 fn style(s: &Spec, female: bool, yaw: f32) -> SkinStyle {
     let mut st = SkinStyle::default();
     let mut on = |list: &str, t: bool| {
@@ -517,6 +524,12 @@ fn style(s: &Spec, female: bool, yaw: f32) -> SkinStyle {
             st.secondary[t] = st.secondary[t].max(st.secondary[a].max(st.primary[a]).min(st.secondary[b].max(st.primary[b])));
         }
     }
+    // the hip crease lights up only when the thigh is lifted or that muscle is stretched, not when the knee extends
+    let lifts = |l: &str| l.contains("rectus_femoris");
+    let other = ["vastus", "trap_upper", "lats", "glute_med", "delt_side"].iter().any(|m| s.main.contains(m)) || s.helps.contains("vastus") || s.helps.contains("delt_side");
+    if !other && (lifts(s.main) || lifts(s.helps)) {
+        on_hip(&mut st, lifts(s.main));
+    }
     // one-armed and one-legged work lights the working side only
     let one = match s.act {
         Act::Move(_) if s.o.side == 1 || s.o.side == 2 => s.o.side,
@@ -524,7 +537,7 @@ fn style(s: &Spec, female: bool, yaw: f32) -> SkinStyle {
     };
     if one != 0 {
         let off = if one == 1 { 64 } else { 0 };
-        for g in 1..40 {
+        for g in 1..GROUPS.len() {
             let limb = !matches!(GROUPS[g], "abs" | "erectors" | "obliques" | "neck");
             if limb {
                 st.primary[g + off] = 0.0;
