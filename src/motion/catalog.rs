@@ -98,6 +98,15 @@ fn tuned(id: usize) -> Option<u32> {
 }
 
 pub fn spec(id: usize, name: &str, equipment: &str, muscle: &str) -> Spec {
+    // a few display names say less than the movement needs
+    let name = match id {
+        214 => "Low Row (Suspension)",
+        677 => "Heel Flicks",
+        798 => "Plank with Alternating Leg Lift",
+        985 => "Ankle dorsiflexion rocks",
+        1319 => "Leg Raises, Standing",
+        _ => name,
+    };
     let n = name.to_lowercase();
     let has = |k: &str| n.contains(k);
     let any = |ks: &[&str]| ks.iter().any(|k| n.contains(k));
@@ -130,6 +139,8 @@ pub fn spec(id: usize, name: &str, equipment: &str, muscle: &str) -> Spec {
 
     // ---- names that need to be read one by one
     match id {
+        840 => return mv(up::dip, O { k: 2, iso: true, ..O0 }, Time::Hold, 30.0, "triceps_long triceps_lateral pec_mid", "delt_front lats abs"),
+        247 => return mv(fl::plank, O { k: 10, ..O0 }, Time::Cycle(4.4), 60.0, "abs triceps_long triceps_lateral", "pec_mid delt_front obliques"),
         31 | 760 => return mv(fl::ball, O0, Time::Cycle(2.4), 55.0, "lats abs", "delt_front triceps_long glute_max"),
         406 | 1621 => return mv(fl::ball, O { k: 1, ..O0 }, Time::Cycle(2.6), 60.0, QG, SHO),
         759 | 1350 => return mv(fl::twist, O { g: G::Bb, k: if id == 1350 { 0 } else { 9 }, ..O0 }, Time::Cycle(2.6), 20.0, OBL, ABS),
@@ -259,7 +270,7 @@ pub fn spec(id: usize, name: &str, equipment: &str, muscle: &str) -> Spec {
         1047 | 1345 => return mv(up::curl, O { g: G::None, side: if id == 1345 { 2 } else { 0 }, ..O0 }, Time::Up, 30.0, BIC, BRD),
         1093 => return mv(fl::jump, O { k: 0, ..O0 }, Time::Cycle(1.4), 10.0, "delt_side", "calf_gastroc"),
         1188 | 1189 | 1550 => return mv(up::wrist, O { g: G::None, k: if id == 1188 { 1 } else { 0 }, side: 2, ..O0 }, Time::Up, 35.0, if id == 1188 { EXT } else { FLEX }, ""),
-        410 => return mv(up::wrist, O { g: G::Bb, k: 1, ..O0 }, Time::Up, 35.0, "forearm_extensors forearm_flexors", SHO),
+        410 => return mv(up::wrist_roller, O0, Time::Cycle(7.0), 35.0, "forearm_extensors forearm_flexors", SHO),
         1124 => return mv(fl::leg_core, O { g: G::Machine, ..O0 }, Time::Up, 85.0, ABS, HIPF),
         1135 => return mv(fl::leg_core, O { k: 9, iso: true, ..O0 }, Time::Up, 85.0, ABS, HIPF),
         1320 => return mv(fl::leg_core, O { k: 13, ..O0 }, Time::Cycle(3.0), 80.0, ABS, "obliques rectus_femoris"),
@@ -497,7 +508,8 @@ pub fn spec(id: usize, name: &str, equipment: &str, muscle: &str) -> Spec {
         let hammer = any(&["hammer", "neutral"]) || (has("rope"));
         let reverse = any(&["reverse", "internally"]);
         let sp = if hammer { 4.0 } else if reverse { -66.0 } else if has("waiter") { 88.0 } else { 86.0 };
-        let k = if has("preacher") {
+        let machine = g == G::Machine && (id == 46 || has("preacher"));
+        let k = if has("preacher") || machine {
             1
         } else if any(&["spider"]) {
             2
@@ -518,12 +530,12 @@ pub fn spec(id: usize, name: &str, equipment: &str, muscle: &str) -> Spec {
         } else {
             0
         };
-        let g = if k == 1 && g == G::Machine { G::Ez } else if k == 6 && g == G::Machine { G::Cable } else if g == G::Machine { G::Cable } else if g == G::None { G::Db } else { g };
+        let g = if machine { G::Machine } else if k == 6 && g == G::Machine { G::Cable } else if g == G::Machine { G::Cable } else if g == G::None { G::Db } else { g };
         let sd = if k == 3 { 2 } else if k == 9 { 3 } else if k == 1 && matches!(g, G::Db) && one { 2 } else { s3 };
         let main = if hammer || k == 9 { "biceps brachialis brachioradialis" } else if reverse { BRD } else { BIC };
         let helps = if reverse { "biceps forearm_extensors" } else if hammer { EXT } else { "brachialis brachioradialis" };
         let tm = if sd == 3 { Time::Cycle(4.8) } else { t(Time::Up) };
-        return mv(up::curl, O { g, side: sd, k: if has("rope") && k == 0 { 11 } else { k }, sup: sp, seated: seated && k == 0, iso, ..O0 }, tm, if k == 5 || k == 6 { 20.0 } else { 35.0 }, main, helps);
+        return mv(up::curl, O { g, side: sd, k: if (has("rope") || (hammer && g == G::Cable)) && k == 0 { 11 } else { k }, sup: sp, seated: seated && k == 0, iso, ..O0 }, tm, if k == 5 || k == 6 { 20.0 } else { 35.0 }, main, helps);
     }
     if has("wrist") {
         return mv(up::wrist, O { g, k: if any(&["extension", "reverse"]) { 1 } else { 0 }, side, ..O0 }, Time::Up, 35.0, if has("extension") { EXT } else { FLEX }, "");
@@ -586,7 +598,7 @@ pub fn spec(id: usize, name: &str, equipment: &str, muscle: &str) -> Spec {
         }
         if g == G::Cable || (g == G::Machine && any(&["cable"])) || band {
             let lv = if any(&["low pulley", "low-cable", "low cable", "upper"]) { -1.0 } else if any(&["lower", "bent over", "crossovers", "high"]) && !has("low") | has("lower") { 1.0 } else { 0.0 };
-            return mv(up::fly, O { g: if band { G::Cable } else { G::Cable }, k: 2, sup: lv, side, ..O0 }, Time::Up, 10.0, if lv < 0.0 { CHU } else { CH }, "delt_front serratus");
+            return mv(up::fly, O { g: if band { G::Band } else { G::Cable }, k: 2, sup: lv, side, ..O0 }, Time::Up, 10.0, if lv < 0.0 { CHU } else { CH }, "delt_front serratus");
         }
         if g == G::Machine || g == G::None {
             return mv(up::fly, O { g: G::Machine, k: 1, ..O0 }, Time::Up, 25.0, CH, "delt_front");
@@ -1636,7 +1648,7 @@ fn fallback(n: &str, o: &O, muscle: &str) -> Spec {
     };
     s.o.heavy = false;
     s.o.side = s.o.side.max(0);
-    #[cfg(any())]
+    #[cfg(not(target_os = "android"))]
     eprintln!("fallback: {n} / {muscle}");
     FALLBACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     s

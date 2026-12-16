@@ -33,6 +33,18 @@ pub struct AppData {
     pub gender_chosen: bool,
     #[serde(default)]
     pub language: Language,
+    /// The coach speaks during a workout.
+    #[serde(default = "yes")]
+    pub voice_on: bool,
+    /// Chosen voice; until then it is the one of the other gender.
+    #[serde(default)]
+    pub voice: Option<Gender>,
+    /// The library is sorted by letter instead of by muscle.
+    #[serde(default)]
+    pub library_az: bool,
+}
+fn yes() -> bool {
+    true
 }
 
 impl AppData {
@@ -240,7 +252,41 @@ impl AppData {
             gender: Gender::Male,
             gender_chosen: false,
             language: Language::English,
+            voice_on: true,
+            voice: None,
+            library_az: false,
         }
+    }
+
+    /// Points saved routines, workouts and records at the exercise that replaced a joined one.
+    fn follow_merged(&mut self, exercises: &[Exercise]) {
+        let fix = |id: &mut usize, name: &mut String| {
+            if let Some(to) = crate::exercise_db::merged_into(*id) {
+                *id = to;
+            }
+            if let Some(e) = exercises.iter().find(|e| e.id == *id) {
+                name.clone_from(&e.name);
+            }
+        };
+        for e in self.routines.iter_mut().flat_map(|r| &mut r.exercises) {
+            fix(&mut e.exercise_id, &mut e.exercise_name);
+        }
+        for e in self.workouts.iter_mut().flat_map(|w| &mut w.exercises) {
+            fix(&mut e.exercise_id, &mut e.exercise_name);
+        }
+        let mut prs: Vec<PersonalRecord> = Vec::with_capacity(self.prs.len());
+        for mut p in std::mem::take(&mut self.prs) {
+            fix(&mut p.exercise_id, &mut p.exercise_name);
+            match prs.iter_mut().find(|q| q.exercise_id == p.exercise_id) {
+                Some(q) => {
+                    q.max_weight_kg = q.max_weight_kg.max(p.max_weight_kg);
+                    q.max_volume_set_kg = q.max_volume_set_kg.max(p.max_volume_set_kg);
+                    q.best_est_1rm_kg = q.best_est_1rm_kg.max(p.best_est_1rm_kg);
+                }
+                None => prs.push(p),
+            }
+        }
+        self.prs = prs;
     }
 
     pub fn alloc_id(&mut self) -> u64 {
@@ -289,7 +335,8 @@ pub fn load_or_init(dir: Option<&Path>, exercises: &[Exercise]) -> (AppData, Opt
     let file_path = dir.map(|d| d.join("repp_data.json"));
     if let Some(ref p) = file_path {
         if let Ok(raw) = std::fs::read_to_string(p) {
-            if let Ok(data) = serde_json::from_str::<AppData>(&raw) {
+            if let Ok(mut data) = serde_json::from_str::<AppData>(&raw) {
+                data.follow_merged(exercises);
                 return (data, file_path);
             }
         }
@@ -303,7 +350,21 @@ pub fn save(data: &AppData, path: Option<&PathBuf>) {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(json) = serde_json::to_string(data) {
-            let _ = std::fs::write(p, json);
+            // the screen never waits for the disk; the newest state wins
+            static LAST: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let (at, p) = (NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst), p.clone());
+            std::thread::spawn(move || {
+                let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+                if at > *last {
+                    *last = at;
+                    // written beside the old file first, so a crash cannot leave half of it
+                    let new = p.with_extension("new");
+                    if std::fs::write(&new, json).is_ok() {
+                        let _ = std::fs::rename(&new, &p);
+                    }
+                }
+            });
         }
     }
 }

@@ -308,7 +308,11 @@ impl<'f> Rig<'f> {
         let g = &self.ix.leg[x];
         let t = self.rest(g.toe);
         let off = self.rest(g.foot) - v3(t.x, t.y, 0.0);
-        self.leg_ik(x, ball + r * off, pole, Some(r));
+        let w = ball + r * off;
+        // with the foot far in front of the hip (lying or sitting) the knee points up, never through the floor
+        self.solve();
+        let ahead = (w - self.hip(x)).unit().dot(pole.unit()).max(0.0);
+        self.leg_ik(x, w, pole.unit() + V3::Z * ahead, Some(r));
     }
     /// Forward position of the ball of the foot when standing at rest.
     pub fn ball_fwd(&self) -> f32 {
@@ -471,9 +475,18 @@ impl<'f> Rig<'f> {
     pub fn landmarks(&self) -> Vec<V3> {
         let mut v = vec![self.head() + self.head_rot() * v3(0.0, 0.0, 0.12)];
         for x in LR {
-            v.extend([self.shoulder(x), self.elbow(x), self.wrist(x), self.hip(x), self.knee(x), self.toe(x), self.foot(x) - v3(0.0, 0.0, self.ankle)]);
+            v.extend([self.shoulder(x), self.elbow(x), self.wrist(x), self.hip(x), self.knee(x), self.toe(x), self.sole(x)]);
         }
         v
+    }
+    /// Point of the sole under the ankle.
+    pub fn sole(&self, x: usize) -> V3 {
+        let f = self.ix.leg[x].foot;
+        self.xf[f].at(self.rest(f) - v3(0.0, 0.0, self.ankle))
+    }
+    /// Crown of the head.
+    pub fn crown(&self) -> V3 {
+        self.head() + self.head_rot() * v3(0.0, 0.0, 0.12)
     }
     /// Rotations and root of the current pose.
     pub fn snapshot(&self) -> (V3, Vec<M3>) {

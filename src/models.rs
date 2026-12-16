@@ -50,6 +50,9 @@ pub struct Exercise {
     pub how_to: Vec<String>,
     #[serde(default)]
     pub form_tips: Vec<String>,
+    /// Other names of the same exercise.
+    #[serde(default)]
+    pub also: Vec<String>,
     #[serde(default)]
     pub tracking: TrackingType,
 }

@@ -54,7 +54,9 @@ fn render_screen(
         width: w,
         height: h,
     };
+    let t0 = std::time::Instant::now();
     renderer.render_rgb(&frame, registry, &mut buf);
+    println!("{:.0} ms", t0.elapsed().as_secs_f32() * 1000.0);
     save_png(out_path, &buf, w, h);
     println!("Rendered {out_path} ({}x{}, {} items)", w, h, items.len());
 }
@@ -139,22 +141,48 @@ fn main() {
     // 2b. Exercise Library (1,637 exercises) & Exercise Detail (with Form Tips)
     app.apply_action(AppAction::OpenExercisesLibrary);
     render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/03_exercises.png");
+    app.scroll_by(-5200.0);
+    app.scroll_velocity = -900.0;
+    render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/03b_library_scrolled.png");
+    app.scroll_velocity = 0.0;
+    app.apply_action(AppAction::SetSort(true));
+    render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/03c_library_letters.png");
+    app.apply_action(AppAction::SetSort(false));
+    app.apply_action(AppAction::FocusSearch);
+    app.type_text("tricep push");
+    render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/03d_library_search.png");
+    app.type_done();
+    app.apply_action(AppAction::ClearSearch);
     app.apply_action(AppAction::OpenExerciseDetail(1));
     render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/04_exercise_detail.png");
+    app.apply_action(AppAction::ToggleDetailTab(1));
+    render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/04b_steps_sheet.png");
+    app.apply_action(AppAction::CloseSheet);
     app.apply_action(AppAction::CancelModal);
     app.apply_action(AppAction::CancelModal);
 
     // 3. Guided Workout Screen (from StartRoutine)
     app.apply_action(AppAction::StartRoutine(0));
     render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/10_guided_workout.png");
-    app.apply_action(AppAction::ToggleLivePose);
+    app.apply_action(AppAction::GuidedPage(1));
     render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/10b_guided_live_pose.png");
-    app.apply_action(AppAction::ToggleLivePose);
+    app.camera_refused();
+    render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/10c_camera_denied.png");
+    // a still picture in place of the camera
+    if let Ok(f) = File::open("../dbg/fr/012.png") {
+        let mut r = png::Decoder::new(f).read_info().unwrap();
+        let mut b = vec![0; r.output_buffer_size()];
+        let n = r.next_frame(&mut b).unwrap();
+        let k = n.color_type.samples();
+        app.live.shared.push(repp_min::pose::Picture { w: n.width as usize, h: n.height as usize, rgb: b[..n.buffer_size()].chunks(k).flat_map(|c| [c[0], c[1], c[2]]).collect() });
+        render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/10d_camera_live.png");
+    }
+    app.apply_action(AppAction::GuidedPage(1));
 
     // 3b. Tips & Routine Rules Popup Overlay
     app.apply_action(AppAction::OpenTipsPopup);
     render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/15_tips_popup.png");
-    app.apply_action(AppAction::CloseTipsPopup);
+    app.apply_action(AppAction::CloseSheet);
 
     // 4. Animated Blur Rest Timer Overlay (triggered by completing a set)
     app.apply_action(AppAction::CompleteGuidedSet);
@@ -187,6 +215,11 @@ fn main() {
 
     app.apply_action(AppAction::SelectTab(4));
     render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/08_profile_prs.png");
+    app.apply_action(AppAction::ToggleCredits);
+    app.scroll.offset_y = 330.0;
+    render_screen(&mut app, &mut scene, &mut input, &registry, &mut renderer, "preview_screens/08b_credits.png");
+    app.apply_action(AppAction::ToggleCredits);
+    app.scroll.offset_y = 0.0;
 
     // 9. Hunter / Player Profile Screen
     app.apply_action(AppAction::OpenPlayerProfile);
@@ -205,10 +238,20 @@ fn main() {
     for (idx, expected) in [
         (0, MainTab::Workout),
         (1, MainTab::History),
-        (3, MainTab::Nutrition),
-        (4, MainTab::Profile),
+        (2, MainTab::Nutrition),
+        (3, MainTab::Profile),
     ] {
-        let tap_x = 20.0 + ((412.0 - 40.0) / 5.0) * (idx as f32 + 0.5);
+        // the open tab is wider, so the places come from the scene itself
+        for _ in 0..40 {
+            app.tick(0.016, &input);
+        }
+        scene.clear();
+        app.build_scene(&mut scene, 412.0, 892.0, &input);
+        let (_, hits) = scene.compile_scaled(2.0);
+        let mut bar: Vec<f32> = hits.iter().filter(|h| h.bounds.y > 780.0 && h.bounds.h > 50.0 && h.bounds.w < 200.0 && h.tag.0 < 900_000).map(|h| h.bounds.x + h.bounds.w * 0.5).collect();
+        bar.sort_by(f32::total_cmp);
+        input.update_targets(hits);
+        let tap_x = bar[idx as usize];
         let mut redraw = false;
         if let Some(a) = input.dispatch(InputEvent::PointerDown { x: tap_x, y: nav_y }) {
             app.handle_action(a, &input, &mut redraw);

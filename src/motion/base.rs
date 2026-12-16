@@ -381,7 +381,7 @@ impl Rig<'_> {
         let c = self.chest() + self.trunk * v3(0.0, self.back * 0.55 + 0.02, 0.045);
         for x in LR {
             let h = c + self.trunk * (V3::X * (sg(x) * (self.sh_w + 0.17)));
-            self.hold(x, h, self.trunk * (V3::X * -sg(x)), 0.0145, self.dir(x, 0.25, -0.5, -1.0), 0.0, -8.0);
+            self.hold(x, h, self.trunk * (V3::X * -sg(x)), 0.0145, self.dir(x, 0.30, -0.08, -1.0), 0.0, -8.0);
         }
         let d = self.trunk * V3::X;
         if g == G::Machine {

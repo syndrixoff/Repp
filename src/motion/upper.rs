@@ -98,6 +98,17 @@ pub fn curl(r: &mut Rig, o: &O, a: f32, t: f32) {
         _ => r.idle(o, false),
     }
     load(r, o, if o.k == 5 { v3(0.0, 1.0, 0.25) } else if o.k == 6 { v3(1.15, 0.0, 1.85) } else { v3(0.0, -0.75, 0.12) }, o.k == 10);
+    if o.g == G::Machine {
+        // curl machine: handles on arms that turn at the elbows
+        for x in LR {
+            let h = r.stub(x, 0.0145);
+            let e = r.elbow(x) + V3::X * (sg(x) * 0.11);
+            r.lever(e, v3(e.x, h.y, h.z));
+            r.prop.rod(v3(e.x, h.y, h.z), h, 0.016, STEEL);
+        }
+        let y = r.elbow(L).y - 0.62;
+        r.stack(y);
+    }
 }
 
 /// Implement and cable for arm work; `from` is where the cable starts, relative to the feet.
@@ -134,8 +145,16 @@ pub fn load(r: &mut Rig, o: &O, from: V3, goblet: bool) {
                 }
                 let p = base + from;
                 let j = c + (p - c).unit() * if o.k == 11 { 0.16 } else { 0.07 };
-                for e in &ends {
-                    r.strap(*e, j);
+                for (&x, e) in LR.iter().zip(&ends) {
+                    if o.k == 11 {
+                        // thick rope with a knob below each hand
+                        let (_, ax, _) = r.handle(x, 0.0145);
+                        let ax = if ax.dot(j - *e) > 0.0 { ax } else { ax * -1.0 };
+                        r.prop.tube(&[(*e - ax * 0.075, 0.0135), (*e + ax * 0.05, 0.0135), (j, 0.012)], 8, ROPE);
+                        r.ball_at(*e - ax * 0.085, 0.024, ROPE);
+                    } else {
+                        r.strap(*e, j);
+                    }
                 }
                 r.pulley(j, p);
             } else {
@@ -184,6 +203,24 @@ pub fn wrist(r: &mut Rig, o: &O, a: f32, _t: f32) {
     }
     r.idle(o, false);
     load(r, o, v3(0.0, -0.9, 0.1), false);
+}
+
+/// Wrist roller: arms held out, the hands roll the bar in turn and wind the weight up.
+pub fn wrist_roller(r: &mut Rig, _o: &O, a: f32, t: f32) {
+    r.stand(0.15, 8.0);
+    let turns = (t * 6.0).fract();
+    for x in LR {
+        let s = r.shoulder(x);
+        let c = if (x == L) == (turns < 0.5) { ((turns * 2.0).fract() * std::f32::consts::PI).sin() * 26.0 } else { 0.0 };
+        let p = v3(sg(x) * 0.13, s.y - r.arm_len() * 0.86, s.z - 0.10);
+        r.hold_c(x, p, V3::X * -sg(x), 0.0175, v3(sg(x) * 0.5, 0.2, -1.0), 0.0, 0.0, c);
+    }
+    r.solve();
+    let c = r.handle(L, 0.0175).0.lerp(r.handle(R, 0.0175).0, 0.5);
+    r.prop.rod(c - V3::X * 0.26, c + V3::X * 0.26, 0.0175, WOOD);
+    let w = v3(c.x, c.y - 0.02, mix(0.35, c.z - 0.30, a));
+    r.prop.tube(&[(c, 0.005), (w, 0.005)], 6, ROPE);
+    r.plate(w - V3::Z * 0.12, V3::X, 0.12);
 }
 
 /// Static grip work: k 0 hold at the sides, 1 pinch plates, 2 squeeze a gripper
@@ -278,7 +315,8 @@ pub fn triceps(r: &mut Rig, o: &O, a: f32, t: f32) {
         7 => v3(-0.95, -0.12, 1.75),
         _ => v3(0.0, 0.85, if o.k == 0 { 0.9 } else { 0.2 }),
     };
-    load(r, o, from, false);
+    let rope = o.k == 1 && o.g == G::Cable && o.side == 0 && o.sup == 0.0;
+    load(r, &if rope { O { k: 11, ..*o } } else { *o }, from, false);
 }
 
 // ---------------------------------------------------------------- shoulders
@@ -888,7 +926,13 @@ pub fn fly(r: &mut Rig, o: &O, a: f32, t: f32) {
                 r.arm(M3::ID, x, mix(e0, e1, a), mix(-8.0, 82.0 + if o.side != 0 { 22.0 } else { 0.0 }, a), mix(26.0, 18.0, a), v3(-0.6, -1.0, 0.0), Hand::Sup(0.0));
                 r.close(x, 0.0145);
                 let h = r.stub(x, 0.0145);
-                r.pulley(h, v3(sg(x) * 1.20, r.chest().y + 0.28, pz));
+                let p = v3(sg(x) * 1.20, r.chest().y + 0.28, pz);
+                if o.g == G::Band {
+                    r.band(&[h, p]);
+                    r.post(v3(p.x, p.y, 0.0), p + V3::Z * 0.35);
+                } else {
+                    r.pulley(h, p);
+                }
             }
             r.idle(o, true);
         }
@@ -1366,7 +1410,7 @@ pub fn ring(r: &mut Rig, h: V3, along: V3) {
 
 /// Dips. k: 0 parallel bars, 1 bench behind, 2 rings, 3 machine, 4 hold at the top, 5 floor
 pub fn dip(r: &mut Rig, o: &O, a: f32, _t: f32) {
-    let a = if o.k == 4 { 0.0 } else { a };
+    let a = if o.k == 4 || (o.k == 2 && o.iso) { 0.0 } else { a };
     let l = r.arm_len() * 0.955;
     match o.k {
         1 | 5 => {
@@ -1482,7 +1526,7 @@ pub fn pushup(r: &mut Rig, o: &O, a: f32, t: f32) {
                 let y = r.foot(L).y.max(r.hips().y) + r.back + 0.02;
                 r.wall(y);
             } else {
-                let sh = mix(l * 0.86, 0.26, a);
+                let sh = mix(l * 0.86, 0.32, a);
                 pike(r, sh, 52.0);
                 r.plank_hands(w, 0.0, mix(0.10, 0.02, a), 4.0, 0.4);
                 r.mat(-0.6, 1.3);

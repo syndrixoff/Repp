@@ -11,13 +11,30 @@ fn main() {
             for f in [false, true] {
                 let q = st.audit(e.id, f, &s).expect("figure");
                 let cyc = matches!(s.time, repp_min::motion::catalog::Time::Cycle(_));
-                if !q.finite || q.low < -0.07 || q.low > 2.0 || q.jump > if cyc { 0.45 } else { 0.22 } || q.knee > 150.0 || q.elbow > 156.0 {
+                if !q.finite || q.low < -0.06 || q.low > 2.0 || q.speed > if cyc { 9.0 } else { 5.0 } || q.knee > 150.0 || q.elbow > 156.0 {
                     bad += 1;
-                    println!("{} {} f={f} low {:.2} knee {:.0} elbow {:.0} jump {:.2} finite {}", e.id, e.name, q.low, q.knee, q.elbow, q.jump, q.finite);
+                    println!("{} {} f={f} low {:.2}@{:?} knee {:.0} elbow {:.0} speed {:.1} m/s@{:?}", e.id, e.name, q.low, q.low_at, q.knee, q.elbow, q.speed, q.at);
                 }
             }
         }
         println!("checked {} x2, flagged {bad}, fallback {}", ex.len(), repp_min::motion::catalog::FALLBACK.load(std::sync::atomic::Ordering::Relaxed));
+        return;
+    }
+    if a[0] == "signals" {
+        use repp_min::{models::TrackingType as T, motion::catalog::Time};
+        for e in &ex {
+            let s = spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle);
+            if !matches!(e.tracking, T::WeightReps | T::BodyweightReps) || matches!(s.time, Time::Stretch | Time::Hold) { continue }
+            if let Some((j, a, b, apart)) = st.rep_signal(e.id, &s) { println!("{},{j},{a:.0},{b:.0},{apart}", e.id); }
+        }
+        return;
+    }
+    if a[0] == "keys" {
+        for e in &ex {
+            let s = spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle);
+            let act = match s.act { repp_min::motion::catalog::Act::Move(_) => "move".into(), repp_min::motion::catalog::Act::Pose(p) => format!("{p:?}"), repp_min::motion::catalog::Act::Tuned(t) => format!("T{t}") };
+            println!("{}\t{act} {:?} {:?} {:.0} {}|{}", e.id, s.o, s.time, s.yaw, s.main, s.helps);
+        }
         return;
     }
     if a[0] == "unique" {
@@ -30,7 +47,27 @@ fn main() {
             if v.is_empty() { order.push(k); }
             v.push(e.id);
         }
-        for k in &order { let v = &seen[k]; let e = &ex[v[0] - 1]; println!("{}\t{}\t{}\t{:.0}\t{}", v[0], v.len(), e.name, spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle).yaw, spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle).main); }
+        if a.len() > 1 { for (g, k) in order.iter().enumerate() { for i in &seen[k] { println!("{g}\t{i}"); } } return; }
+        for k in &order { let v = &seen[k]; let e = ex.iter().find(|e| e.id == v[0]).unwrap(); println!("{}\t{}\t{}\t{:.0}\t{}", v[0], v.len(), e.name, spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle).yaw, spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle).main); }
+        return;
+    }
+    if a[0] == "kit" {
+        // sheet kit <dir> <cell> <list.txt>; list lines: exercise number | label
+        let cell: usize = a[2].parse().unwrap();
+        for (k, l) in std::fs::read_to_string(&a[3]).unwrap().lines().enumerate() {
+            let mut f = l.split('|').map(str::trim);
+            let id: usize = f.next().unwrap().parse().unwrap();
+            let e = ex.iter().find(|e| e.id == id).unwrap();
+            let s = spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle);
+            println!("{k}|{}|{}|{}", f.next().unwrap(), st.gear_names(id, &s).join(","), e.name);
+            for solo in [true, false] {
+                st.gear_only = solo;
+                let px = st.draw(id, false, &s, 0.45 * st.len(&s), View { yaw: 20.0, pitch: 12.0, zoom: 1.0 }, cell, cell, 2, 0).unwrap();
+                let mut e = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(format!("{}/{k}_{}.png", a[1], usize::from(solo))).unwrap()), cell as u32, cell as u32);
+                e.set_color(png::ColorType::Rgba); e.set_depth(png::BitDepth::Eight);
+                e.write_header().unwrap().write_image_data(&px).unwrap();
+            }
+        }
         return;
     }
     let (female, cols, cell) = (a[1] == "f", a[2].parse::<usize>().unwrap(), a[3].parse::<usize>().unwrap());
@@ -46,7 +83,7 @@ fn main() {
     let dyaw: f32 = std::env::var("YAW").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let zoom: f32 = std::env::var("ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
     for (k, (&id, &p)) in ids.iter().flat_map(|i| ph.iter().map(move |p| (i, p))).enumerate() {
-        let e = &ex[id - 1];
+        let e = ex.iter().find(|e| e.id == id).unwrap();
         let s = spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle);
         let clock = p * st.len(&s);
         let Some(px) = st.draw(id, female, &s, clock, View { yaw: dyaw, pitch: 8.0, zoom }, cell, cell, 2, usize::from(cell < 150)) else { continue };

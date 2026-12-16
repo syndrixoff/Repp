@@ -116,6 +116,8 @@ pub struct Studio {
     male: Option<Figure>,
     female: Option<Figure>,
     gear: Vec<(String, Mesh)>,
+    /// Draws the equipment without the body (equipment sheets).
+    pub gear_only: bool,
     tuned: Option<Tuned>,
     frames: HashMap<(usize, bool), (V3, f32)>,
     shifts: HashMap<(usize, bool), Vec<f32>>,
@@ -135,7 +137,7 @@ pub fn cycle_len(s: &Spec, tuned_len: f32) -> f32 {
         Time::Cycle(_) => tuned_len,
         Time::Up => 4.2,
         Time::Down => 4.2,
-        Time::Stretch => 6.8,
+        Time::Stretch => 8.0,
         Time::Hold => 4.0,
     }
 }
@@ -158,7 +160,7 @@ fn beat(s: &Spec, clock: f32, len: f32) -> Beat {
             let (a, w) = ramp(2.0, 0.35, 1.35);
             (a, !w)
         }
-        Time::Stretch => ramp(2.1, 2.4, 1.9),
+        Time::Stretch => ramp(2.8, 2.6, 2.4),
         Time::Hold => (0.5 + 0.5 * (c / len * std::f32::consts::TAU).sin(), true),
         Time::Cycle(_) => {
             let t = c / len;
@@ -174,7 +176,20 @@ impl Studio {
         Studio {
             male: load("male.fig").and_then(|b| Figure::parse(&b)),
             female: load("female.fig").and_then(|b| Figure::parse(&b)),
-            gear: load("gear.eqp").and_then(|b| Mesh::parse_pack(&b)).unwrap_or_default(),
+            gear: load("gear.eqp")
+                .and_then(|b| Mesh::parse_pack(&b))
+                .map(|mut g| {
+                    // yellow is kept for the working muscles
+                    for c in g.iter_mut().flat_map(|g| &mut g.1.col) {
+                        if c[0] as i32 - c[2] as i32 > 34 {
+                            let l = ((c[0] as u32 + c[1] as u32 + c[2] as u32) / 9) as u8;
+                            *c = [l, l, l + 3];
+                        }
+                    }
+                    g
+                })
+                .unwrap_or_default(),
+            gear_only: false,
             tuned: load("tuned.mot").and_then(|b| parse_tuned(&b)),
             frames: HashMap::new(),
             shifts: HashMap::new(),
@@ -322,21 +337,38 @@ impl Studio {
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, id: usize, female: bool, s: &Spec, clock: f32, view: View, w: usize, h: usize, ss: usize, lod: usize) -> Option<Vec<u8>> {
         self.prepare(id, female, s);
-        let (target, size) = *self.frames.get(&(id, female))?;
+        let (mut target, mut size) = *self.frames.get(&(id, female))?;
         let fig = if female { self.female.as_ref()? } else { self.male.as_ref()? };
         let b = self.beat(s, clock);
         let r = self.posed(fig, (id, female), s, &b)?;
+        if self.gear_only {
+            let mut all: Vec<V3> = r.prop.pos.clone();
+            for (n, x) in &r.gear {
+                if let Some((_, m)) = self.gear.iter().find(|g| g.0 == *n) {
+                    all.extend(m.pos.iter().map(|p| x.at(*p)));
+                }
+            }
+            let (mut lo, mut hi) = (v3(9.0, 9.0, 9.0), v3(-9.0, -9.0, -9.0));
+            for p in all {
+                lo = v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+                hi = v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+            }
+            target = lo.lerp(hi, 0.5);
+            size = (hi - lo).len().max(0.12);
+        }
         let fov = 24.0f32;
         let aspect = (w as f32 / h as f32).min(1.0);
         let yaw = view.yaw + s.yaw;
-        let dist = size * 0.54 / (fov.to_radians() * 0.5).tan() / aspect.max(0.5) / view.zoom.max(0.2) + 0.25;
+        let dist = size * 0.54 / (fov.to_radians() * 0.5).tan() / aspect.max(0.5) / view.zoom.max(0.2) + if self.gear_only { 0.0 } else { 0.25 };
         let cam = Camera { target, yaw, pitch: view.pitch, dist, fov };
         let mut c = Canvas3::new(w, h, ss, cam);
         c.floor(0.0);
         let mut style = style(s, female, yaw);
         style.lift = Some((r.head_bone(), 0.8));
-        for p in &fig.parts {
-            c.skinned(p, lod, &r.xf, &style);
+        if !self.gear_only {
+            for p in &fig.parts {
+                c.skinned(p, lod, &r.xf, &style);
+            }
         }
         c.mesh(&r.prop, Xf::ID, 1.15);
         for (n, x) in &r.gear {
@@ -347,21 +379,82 @@ impl Studio {
         Some(c.finish())
     }
 
+    /// The joint that shows a repetition best: (kind 1 elbow 2 knee 3 hip 4 shoulder, angle at the
+    /// start, angle at the far end, 1 when the two sides are counted on their own).
+    pub fn rep_signal(&mut self, id: usize, s: &Spec) -> Option<(u8, f32, f32, u8)> {
+        self.prepare(id, false, s);
+        let fig = self.male.as_ref()?;
+        let len = self.len(s);
+        const N: usize = 60;
+        let mut v = vec![[[0.0f32; 2]; 4]; N];
+        for (i, v) in v.iter_mut().enumerate() {
+            let b = beat(s, i as f32 / N as f32 * len, len);
+            let r = self.posed(fig, (id, false), s, &b)?;
+            let deg = |a: V3, b: V3, c: V3| (a - b).unit().dot((c - b).unit()).clamp(-1.0, 1.0).acos().to_degrees();
+            for x in LR {
+                v[0][x] = deg(r.shoulder(x), r.elbow(x), r.wrist(x));
+                v[1][x] = deg(r.hip(x), r.knee(x), r.foot(x));
+                v[2][x] = deg(r.shoulder(x), r.hip(x), r.knee(x));
+                v[3][x] = deg(r.hip(x), r.shoulder(x), r.elbow(x));
+            }
+        }
+        let span = |j: usize, x: usize| v.iter().fold((999.0f32, -999.0f32), |a, f| (a.0.min(f[j][x]), a.1.max(f[j][x])));
+        let range = |j: usize, x: usize| span(j, x).1 - span(j, x).0;
+        // elbows and knees are measured best by a camera, so they win close calls
+        let (_, j) = (0..4).map(|j| (range(j, 0).max(range(j, 1)) * [1.0, 1.0, 0.8, 0.8][j], j)).max_by(|a, b| a.0.total_cmp(&b.0))?;
+        let x = usize::from(range(j, 1) > range(j, 0));
+        let (lo, hi) = span(j, x);
+        if hi - lo < 35.0 {
+            return None;
+        }
+        let first = v[0][j][x];
+        let (start, end) = if (first - lo).abs() < (hi - first).abs() { (lo, hi) } else { (hi, lo) };
+        // the movement must leave the start and come back once or twice in a cycle
+        let p = |f: &[[f32; 2]; 4], x: usize| (f[j][x] - start) / (end - start);
+        let mut turns = 0;
+        let mut up = false;
+        for f in &v {
+            let k = p(f, x);
+            if !up && k > 0.62 {
+                up = true;
+                turns += 1;
+            } else if up && k < 0.32 {
+                up = false;
+            }
+        }
+        if turns == 0 || turns > 2 {
+            return None;
+        }
+        // sides that do not move together are counted one by one
+        let apart = v.iter().map(|f| (p(f, 0) - p(f, 1)).abs()).fold(0.0, f32::max) > 0.45;
+        Some((j as u8 + 1, start, end, u8::from(apart)))
+    }
+
+    /// Names of the ready-made models an exercise uses.
+    pub fn gear_names(&mut self, id: usize, s: &Spec) -> Vec<&'static str> {
+        let Some(fig) = self.male.as_ref() else { return Vec::new() };
+        let b = self.beat(s, 1.0);
+        self.posed(fig, (id, false), s, &b).map_or(Vec::new(), |r| r.gear.iter().map(|g| g.0).collect())
+    }
+
     /// Numbers used by the checks: (lowest point of the feet or body, hand-to-handle error, joints finite).
     pub fn audit(&mut self, id: usize, female: bool, s: &Spec) -> Option<Audit> {
         self.prepare(id, female, s);
         let fig = if female { self.female.as_ref()? } else { self.male.as_ref()? };
         let len = self.len(s);
-        let mut out = Audit { low: 9.0, knee: 0.0, elbow: 0.0, jump: 0.0, finite: true };
+        let mut out = Audit { low: 9.0, knee: 0.0, elbow: 0.0, jump: 0.0, speed: 0.0, at: (0, 0.0), low_at: (0, 0.0), finite: true };
         let mut last: Option<Vec<V3>> = None;
         let n = 40;
         for i in 0..=n {
             let b = beat(s, i as f32 / n as f32 * len * 0.9999, len);
             let r = self.posed(fig, (id, female), s, &b)?;
             let p = r.landmarks();
-            for q in &p {
+            for (k, q) in p.iter().enumerate() {
                 out.finite &= q.x.is_finite() && q.y.is_finite() && q.z.is_finite();
-                out.low = out.low.min(q.z);
+                if q.z < out.low {
+                    out.low = q.z;
+                    out.low_at = (k, i as f32 / n as f32);
+                }
             }
             out.knee = out.knee.max(r.flex[L]).max(r.flex[R]);
             for x in LR {
@@ -369,8 +462,13 @@ impl Studio {
                 out.elbow = out.elbow.max(u.unit().dot(f.unit()).clamp(-1.0, 1.0).acos().to_degrees());
             }
             if let Some(l) = &last {
-                for (a, b) in l.iter().zip(&p) {
-                    out.jump = out.jump.max((*a - *b).len());
+                for (k, (a, b)) in l.iter().zip(&p).enumerate() {
+                    let d = (*a - *b).len();
+                    if d > out.jump {
+                        out.jump = d;
+                        out.speed = d / (len / n as f32);
+                        out.at = (k, i as f32 / n as f32);
+                    }
                 }
             }
             last = Some(p);
@@ -385,6 +483,10 @@ pub struct Audit {
     pub elbow: f32,
     /// Largest joint movement between two neighbouring samples.
     pub jump: f32,
+    /// The same in metres per second, with the joint number and the moment.
+    pub speed: f32,
+    pub at: (usize, f32),
+    pub low_at: (usize, f32),
     pub finite: bool,
 }
 
@@ -405,6 +507,16 @@ fn style(s: &Spec, female: bool, yaw: f32) -> SkinStyle {
     };
     on(s.main, true);
     on(s.helps, false);
+    // the thin muscle between the front and the inside of the thigh, and the one between hip and
+    // thigh, light up with their neighbours, so that no strip stays grey inside a working area
+    let at = |n: &str| GROUPS.iter().position(|x| *x == n).unwrap_or(0);
+    for off in [0, 64] {
+        for (thin, a, b) in [("sartorius", "rectus_femoris", "vastus_medialis"), ("tfl", "glute_max", "vastus_lateralis"), ("glute_med", "glute_max", "vastus_lateralis")] {
+            let (t, a, b) = (at(thin) + off, at(a) + off, at(b) + off);
+            st.primary[t] = st.primary[t].max(st.primary[a].min(st.primary[b]));
+            st.secondary[t] = st.secondary[t].max(st.secondary[a].max(st.primary[a]).min(st.secondary[b].max(st.primary[b])));
+        }
+    }
     // one-armed and one-legged work lights the working side only
     let one = match s.act {
         Act::Move(_) if s.o.side == 1 || s.o.side == 2 => s.o.side,
@@ -436,7 +548,7 @@ const BEHIND: [&str; 16] = [
 /// Opens on the side where the main muscle can be seen.
 fn face_main_muscle(mut s: catalog::Spec) -> catalog::Spec {
     let first = s.main.split_whitespace().next().unwrap_or("");
-    if BEHIND.contains(&first.split(':').next().unwrap_or("")) && s.yaw.abs() < 85.0 {
+    if BEHIND.contains(&first.split(':').next().unwrap_or("")) && s.yaw.abs() < 85.0 && !matches!(s.act, Act::Pose(floor::S::WallAngel)) {
         s.yaw = if s.yaw < 0.0 { -180.0 - s.yaw } else { 180.0 - s.yaw };
     }
     s

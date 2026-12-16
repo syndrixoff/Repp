@@ -21,3 +21,6 @@ media/
 *.zip
 .DS_Store
 Thumbs.db
+# Recordings of voices and what was made from them stay private
+/voices/
+*.voice

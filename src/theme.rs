@@ -11,7 +11,7 @@ use min_engine::scene::{
     TextAlign, VerticalAlign, WidgetTag,
 };
 use min_ui_ux::widgets::{draw_nav_icon, label_weighted, NavIcon};
-use min_ui_ux::{StyleId, StyleTokens, ThemeMode};
+use min_ui_ux::{StyleId, StylePack, StyleTokens, ThemeMode};
 
 /// Returns `c` with its alpha channel replaced by `a`.
 #[inline]
@@ -443,6 +443,66 @@ pub fn top_bar(
 
 /// Refined surface card with crisp 1px hairline border, subtle top-edge specular highlight,
 /// and generous corner radius (`16.0`–`20.0`).
+/// Corner of every button: large and continuous, never a circle or a plain rectangle.
+pub fn button_radius(w: f32, h: f32) -> f32 {
+    w.min(h) * 0.458
+}
+/// Gives everything that can be pressed the same squircle shape.
+pub fn squircle_buttons(scene: &mut Scene) {
+    for e in scene.elements_mut() {
+        // the filled pill of the open tab lies inside its button and has no tag of its own
+        if let (None, Primitive::Surface { radius, .. }) = (e.tag, &mut e.primitive) {
+            let side = e.bounds.w.min(e.bounds.h);
+            if (40.0..=60.0).contains(&side) && *radius >= side * 0.49 {
+                *radius = button_radius(e.bounds.w, e.bounds.h);
+            }
+        }
+        let (w, h) = (e.bounds.w, e.bounds.h);
+        // cards and panels keep their own corners; the on/off switch (52 x 28) is not a button
+        if e.tag.is_none() || w.min(h) > 66.0 || w.min(h) < 20.0 || (w == 52.0 && h == 28.0) {
+            continue;
+        }
+        let r = button_radius(w, h);
+        match &mut e.primitive {
+            Primitive::Rect { radius, .. } | Primitive::Surface { radius, .. } => *radius = r,
+            Primitive::Circle { fill, stroke, .. } => {
+                let (fill, stroke) = (*fill, *stroke);
+                e.primitive = Primitive::Rect { fill, radius: r, border_color: stroke.map(|s| s.0), border_width: stroke.map_or(0.0, |s| s.1) };
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Min's liquid glass, tuned for small text on top: clear enough to show the light behind the
+/// page, dark (or bright) enough to read.
+pub fn glass_spec(dark: bool) -> LiquidGlassSpec {
+    let base = StylePack::for_style(StyleId::LiquidGlass, if dark { ThemeMode::Dark } else { ThemeMode::Light })
+        .glass_spec
+        // only soft light lies behind a card, so blur, colour fringes and a shadow would cost time and show nothing
+        .blur(0.0)
+        .dispersion(0.0)
+        .shadow(0.0);
+    if dark {
+        base.tint(Color::rgb(30, 38, 58)).tint_opacity(0.40)
+    } else {
+        base.tint(Color::WHITE).tint_opacity(0.55)
+    }
+}
+/// A pane of glass; `ring` colours its rim.
+pub fn glass(scene: &mut Scene, parent: Option<ElementId>, bounds: Rect, radius: f32, ring: Option<Color>, palette: &ReppPalette) -> ElementId {
+    scene.insert(
+        parent,
+        bounds,
+        Primitive::Surface {
+            radius,
+            material: SurfaceMaterial::LiquidGlass(glass_spec(palette.dark)),
+            border_color: Some(ring.map_or(palette.border_strong, |c| with_alpha(c, 120))),
+            border_width: 1.0,
+        },
+    )
+}
+
 pub fn card(
     scene: &mut Scene,
     parent: Option<ElementId>,
@@ -462,16 +522,10 @@ pub fn card(
         ),
     };
 
-    let id = scene.insert(
-        parent,
-        bounds,
-        Primitive::Rect {
-            fill,
-            radius: r,
-            border_color: Some(border),
-            border_width: 1.0,
-        },
-    );
+    let id = match tone {
+        CardTone::Surface | CardTone::Elevated => glass(scene, parent, bounds, r, None, palette),
+        _ => scene.insert(parent, bounds, Primitive::Rect { fill, radius: r, border_color: Some(border), border_width: 1.0 }),
+    };
 
     // Subtle 1px specular top-edge highlight on primary/elevated cards
     if !matches!(tone, CardTone::Nested) && bounds.w > r * 2.0 + 8.0 {
@@ -608,7 +662,12 @@ pub fn icon_btn(scene: &mut Scene, parent: Option<ElementId>, bounds: Rect, icon
     };
     let round = matches!(tone, Tone::Glass | Tone::Empty);
     let radius = if round { bounds.h * 0.5 } else { (bounds.h * 0.30).clamp(10.0, 14.0) };
-    let id = scene.insert(parent, bounds, Primitive::Rect { fill, radius, border_color: Some(border), border_width: 1.0 });
+    let rest = input.captured != Some(tag) && input.hovered != Some(tag);
+    let id = if rest && matches!(tone, Tone::Plain | Tone::Glass | Tone::Empty) {
+        glass(scene, parent, bounds, radius, None, palette)
+    } else {
+        scene.insert(parent, bounds, Primitive::Rect { fill, radius, border_color: Some(border), border_width: 1.0 })
+    };
     scene.set_interactive(id, tag, true);
     if tone != Tone::Empty {
         let s = (bounds.h.min(bounds.w) * 0.50).clamp(16.0, 24.0);

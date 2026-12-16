@@ -886,14 +886,9 @@ impl ReppApp {
     // 4. GUIDED WORKOUT BODY & BOTTOM BAR (Spotlight Hero Flow)
     // ============================================================
 
-    pub(crate) fn build_guided_workout_body(
-        &mut self,
-        scene: &mut Scene,
-        parent: ElementId,
-        w: f32,
-        _tokens: &StyleTokens,
-        input: &InteractionEngine,
-    ) -> f32 {
+    /// One set: a half-screen card with the animation, the live camera as the card next to it,
+    /// and below them what has to be logged.
+    pub(crate) fn build_guided_workout_body(&mut self, scene: &mut Scene, parent: ElementId, w: f32, _tokens: &StyleTokens, input: &InteractionEngine) -> f32 {
         let Some(aw) = self.active_workout.clone() else {
             return 200.0;
         };
@@ -905,73 +900,74 @@ impl ReppApp {
         let ex_idx = aw.guided_ex_idx.min(aw.exercises.len().saturating_sub(1));
         let ex = &aw.exercises[ex_idx];
         let set_idx = aw.guided_set_idx.min(ex.sets.len().saturating_sub(1));
-        let cur_set = &ex.sets[set_idx];
-        let cam_on = self.live_pose_enabled;
+        let set = &ex.sets[set_idx];
 
-        let (st_col, st_name) = match cur_set.set_type {
+        // sets done so far
+        let seg_count = ex.sets.len().clamp(1, 8);
+        let seg_gap = 6.0;
+        let seg_w = (cw - seg_gap * (seg_count as f32 - 1.0)) / seg_count as f32;
+        for si in 0..seg_count {
+            let fill = if ex.sets.get(si).is_some_and(|s| s.completed) {
+                pal.positive
+            } else if si == set_idx {
+                pal.accent
+            } else {
+                pal.border_strong
+            };
+            scene.insert(Some(parent), Rect::new(pad + si as f32 * (seg_w + seg_gap), y, seg_w, 5.0), Primitive::Rect { fill, radius: 2.5, border_color: None, border_width: 0.0 });
+        }
+        y += 13.0;
+
+        // ---- two cards: animation and live camera. The edge of the other one stays in view.
+        let ch = (self.last_screen_h * 0.5).clamp(300.0, 470.0);
+        let peek = 24.0;
+        let gap = 10.0;
+        let card_w = cw - peek;
+        let step = card_w + gap - peek;
+        self.pager_step = step;
+        let x0 = pad - self.guided_page * step;
+        let x1 = x0 + card_w + gap;
+        if x0 + card_w > 0.0 {
+            self.build_viewer(scene, parent, Rect::new(x0, y, card_w, ch), ex.exercise_id, true, input);
+        }
+        let covered = aw.rest_overlay_visible || self.sheet.visible() || aw.cancel_confirm_open || self.show_onboarding;
+        let settled = self.guided_page == 1.0 && self.guided_page_to == 1.0;
+        self.build_camera_card(scene, parent, Rect::new(x1, y, card_w, ch), ex, ex_idx, set_idx, settled && !covered, input);
+        y += ch + 10.0;
+
+        // dots, with the other camera on the left and tips on the right
+        let live = self.guided_page_to > 0.5;
+        for i in 0..2u8 {
+            let on = (i == 1) == live;
+            let t = self.alloc_tag(AppAction::GuidedPage(i));
+            let hit = scene.insert(Some(parent), Rect::new(w * 0.5 - 30.0 + f32::from(i) * 30.0, y, 30.0, 36.0), Primitive::Rect { fill: Color::TRANSPARENT, radius: 8.0, border_color: None, border_width: 0.0 });
+            scene.set_interactive(hit, t, true);
+            let dw = if on { 20.0 } else { 8.0 };
+            scene.insert(Some(hit), Rect::new((30.0 - dw) * 0.5, 14.0, dw, 8.0), Primitive::Rect { fill: if on { pal.accent } else { pal.border_strong }, radius: 4.0, border_color: None, border_width: 0.0 });
+        }
+        if live {
+            let t = self.alloc_tag(AppAction::CameraFlip);
+            theme::icon_btn(scene, Some(parent), Rect::new(pad, y, 36.0, 36.0), NavIcon::Swap, theme::Tone::Glass, t, &pal, input);
+            let t = self.alloc_tag(AppAction::CameraVoice);
+            theme::pill_chip(scene, Some(parent), Rect::new(pad + 44.0, y + 1.0, 66.0, 34.0), self.tr("Voice"), self.data.voice_on, t, &pal, input);
+        }
+        let t = self.alloc_tag(AppAction::OpenTipsPopup);
+        theme::icon_btn(scene, Some(parent), Rect::new(pad + cw - 36.0, y, 36.0, 36.0), NavIcon::Bulb, theme::Tone::Glass, t, &pal, input);
+        y += 42.0;
+
+        let name = super::library::short_name(&ex.exercise_name);
+        label_weighted(scene, Some(parent), Rect::new(pad + 2.0, y, cw - 120.0, 26.0), name, 3, 18.0, pal.text_primary, TextAlign::Left, VerticalAlign::Center);
+        let clock = format!("{}/{}  ·  {}", set_idx + 1, ex.sets.len(), Self::format_mmss(aw.set_elapsed_sec.round() as u64));
+        label_weighted(scene, Some(parent), Rect::new(pad + cw - 122.0, y, 120.0, 26.0), &clock, 2, 14.0, pal.text_muted, TextAlign::Right, VerticalAlign::Center);
+        y += 34.0;
+
+        // back, kind of set, rest, forward
+        let (st_col, st_name) = match set.set_type {
             SetType::Warmup => (pal.warning, "Warmup"),
             SetType::Drop => (pal.telemetry, "Drop"),
             SetType::Failure => (pal.danger_text, "Failure"),
             SetType::Normal => (pal.accent_text(), "Normal"),
         };
-
-        // 2. Segmented Set Progress Bar
-        let seg_count = ex.sets.len().max(1).min(8);
-        let seg_gap = 6.0;
-        let seg_w = (cw - seg_gap * (seg_count as f32 - 1.0)) / seg_count as f32;
-        for si in 0..seg_count {
-            let sx = pad + si as f32 * (seg_w + seg_gap);
-            let s_done = ex.sets.get(si).map(|s| s.completed).unwrap_or(false);
-            let s_fill = if s_done {
-                pal.positive
-            } else if si == set_idx {
-                pal.accent
-            } else {
-                pal.surface_nested
-            };
-            scene.insert(
-                Some(parent),
-                Rect::new(sx, y, seg_w, 5.0),
-                Primitive::Rect {
-                    fill: s_fill,
-                    radius: 2.5,
-                    border_color: None,
-                    border_width: 0.0,
-                },
-            );
-        }
-        y += 11.0;
-
-        let native_visible = !aw.rest_overlay_visible
-            && aw.set_type_sheet.is_none()
-            && !aw.cancel_confirm_open
-            && !self.show_tips_popup
-            && !self.show_onboarding;
-
-        let cam_tag = self.alloc_tag(AppAction::ToggleLivePose);
-        let tips_tag = self.alloc_tag(AppAction::OpenTipsPopup);
-        let name = super::library::short_name(&ex.exercise_name).to_string();
-        let place = format!("{}/{}", set_idx + 1, ex.sets.len());
-        if cam_on {
-            let c = theme::card(scene, Some(parent), Rect::new(pad, y, cw, 126.0), CardTone::Surface, 18.0, &pal);
-            self.build_viewer(scene, c, Rect::new(8.0, 8.0, 124.0, 110.0), ex.exercise_id, false, input);
-            label_weighted(scene, Some(c), Rect::new(144.0, 12.0, cw - 156.0, 24.0), &name, 3, 16.0, pal.text_primary, TextAlign::Left, VerticalAlign::Center);
-            label_weighted(scene, Some(c), Rect::new(144.0, 38.0, cw - 156.0, 20.0), &place, 2, 13.5, pal.text_muted, TextAlign::Left, VerticalAlign::Center);
-            theme::icon_btn(scene, Some(c), Rect::new(144.0, 74.0, 44.0, 44.0), NavIcon::Camera, theme::Tone::Accent, cam_tag, &pal, input);
-            theme::icon_btn(scene, Some(c), Rect::new(196.0, 74.0, 44.0, 44.0), NavIcon::Bulb, theme::Tone::Plain, tips_tag, &pal, input);
-            y += 134.0;
-        } else {
-            let vh = 300.0;
-            self.build_viewer(scene, parent, Rect::new(pad, y, cw, vh), ex.exercise_id, true, input);
-            theme::icon_btn(scene, Some(parent), Rect::new(pad + 10.0, y + 10.0, 36.0, 36.0), NavIcon::Bulb, theme::Tone::Glass, tips_tag, &pal, input);
-            theme::icon_btn(scene, Some(parent), Rect::new(pad + 10.0, y + 54.0, 36.0, 36.0), NavIcon::Camera, theme::Tone::Glass, cam_tag, &pal, input);
-            y += vh + 10.0;
-            label_weighted(scene, Some(parent), Rect::new(pad + 2.0, y, cw - 60.0, 26.0), &name, 3, 18.0, pal.text_primary, TextAlign::Left, VerticalAlign::Center);
-            label_weighted(scene, Some(parent), Rect::new(pad + cw - 58.0, y, 56.0, 26.0), &place, 2, 15.0, pal.text_muted, TextAlign::Right, VerticalAlign::Center);
-            y += 34.0;
-        }
-
-        // back, set type, rest, forward
         let (bh, gap) = (42.0, 8.0);
         let (prev, kind, rest, next) = (
             self.alloc_tag(AppAction::GuidedPrevStep),
@@ -981,245 +977,146 @@ impl ReppApp {
         );
         let mid = (cw - 48.0 * 2.0 - gap * 3.0) * 0.5;
         theme::icon_btn(scene, Some(parent), Rect::new(pad, y, 48.0, bh), NavIcon::ChevronLeft, theme::Tone::Plain, prev, &pal, input);
-        let k = scene.insert(
-            Some(parent),
-            Rect::new(pad + 48.0 + gap, y, mid, bh),
-            Primitive::Rect { fill: theme::with_alpha(st_col, 26), radius: 13.0, border_color: Some(theme::with_alpha(st_col, 100)), border_width: 1.0 },
-        );
+        let k = theme::glass(scene, Some(parent), Rect::new(pad + 48.0 + gap, y, mid, bh), 13.0, Some(st_col), &pal);
         scene.set_interactive(k, kind, true);
         label_weighted(scene, Some(k), Rect::new(12.0, 0.0, mid - 36.0, bh), self.tr(st_name), 2, 13.5, st_col, TextAlign::Left, VerticalAlign::Center);
         draw_nav_icon(scene, Some(k), Rect::new(mid - 26.0, 13.0, 16.0, 16.0), NavIcon::ChevronDown, st_col, 1.9);
         theme::secondary_btn(scene, Some(parent), Rect::new(pad + 48.0 + gap * 2.0 + mid, y, mid, bh), &format!("{}s", self.data.default_rest_sec), Some(NavIcon::Timer), rest, &pal, input);
         theme::icon_btn(scene, Some(parent), Rect::new(pad + cw - 48.0, y, 48.0, bh), NavIcon::ChevronRight, theme::Tone::Plain, next, &pal, input);
-        y += bh + 12.0;
+        y += bh + 10.0;
 
-        // 4. CENTERED BREATHING SET TIMER (like Rest Timer; grows bigger & pulses larger when Cam OFF)
-        let breath = 0.5 + 0.5 * (self.pulse_phase * 1.45).sin();
-        let set_clock = Self::format_mmss(aw.set_elapsed_sec.round() as u64);
-        let ring_progress = ((aw.set_elapsed_sec % 60.0) / 60.0).clamp(0.05, 1.0);
-
-        let (ring_base, ring_amp, font_base, font_amp, ring_stroke, ring_box_h) = if cam_on {
-            (108.0, 8.0, 26.0, 4.0, 7.0, 118.0)
-        } else {
-            (112.0, 8.0, 28.0, 3.0, 7.0, 124.0)
-        };
-        let ring_size = ring_base + breath * ring_amp;
-        let ring_font = font_base + breath * font_amp;
-        let ring_x = (w - ring_size) * 0.5;
-        let ring_y = y + (ring_box_h - ring_size) * 0.5;
-
-        // Soft outer breathing halo ring
-        scene.insert(
-            Some(parent),
-            Rect::new(ring_x - 6.0, ring_y - 6.0, ring_size + 12.0, ring_size + 12.0),
-            Primitive::Circle {
-                cx: (ring_size + 12.0) * 0.5,
-                cy: (ring_size + 12.0) * 0.5,
-                radius: (ring_size + 12.0) * 0.5,
-                fill: theme::with_alpha(pal.accent, (10.0 + breath * 14.0) as u8),
-                stroke: Some((theme::with_alpha(pal.accent, (35.0 + breath * 45.0) as u8), 1.0)),
-            },
-        );
-        countdown_ring(
-            scene,
-            Some(parent),
-            Rect::new(ring_x, ring_y, ring_size, ring_size),
-            ring_progress,
-            ring_stroke,
-            theme::with_alpha(pal.border_strong, 110),
-            pal.accent,
-            &set_clock,
-            ring_font,
-            pal.text_primary,
-        );
-        y += ring_box_h + if cam_on { 8.0 } else { 14.0 };
-
-        // 5. WEIGHT / REPS STEPPERS (Compact when Cam ON, Expanded when Cam OFF)
-        let step_h = if cam_on { 52.0 } else { 62.0 };
-        let step_w = (cw - 10.0) * 0.5;
-        let unit_upper = if self.data.use_lbs { "LBS" } else { "KG" };
+        // the numbers saved with Done; the camera count fills in the reps by itself
+        let (dw, iw) = (self.alloc_tag(AppAction::DecWeight(ex_idx, set_idx)), self.alloc_tag(AppAction::IncWeight(ex_idx, set_idx)));
+        let (dr, ir) = (self.alloc_tag(AppAction::DecReps(ex_idx, set_idx)), self.alloc_tag(AppAction::IncReps(ex_idx, set_idx)));
+        let half = (cw - 10.0) * 0.5;
+        let sh = 58.0;
+        let (l, r) = (Rect::new(pad, y, half, sh), Rect::new(pad + half + 10.0, y, half, sh));
         match ex.tracking {
             TrackingType::Duration => {
-                let dr = self.alloc_tag(AppAction::DecReps(ex_idx, set_idx));
-                let ir = self.alloc_tag(AppAction::IncReps(ex_idx, set_idx));
-                theme::compact_stepper(
-                    scene,
-                    Some(parent),
-                    Rect::new(pad, y, cw, step_h),
-                    &format_duration_precise(cur_set.duration_sec.max(15)),
-                    Some("DURATION"),
-                    dr,
-                    ir,
-                    &pal,
-                    input,
-                );
+                theme::compact_stepper(scene, Some(parent), Rect::new(pad, y, cw, sh), &format_duration_precise(set.duration_sec.max(15)), Some("DURATION"), dr, ir, &pal, input);
             }
             TrackingType::DistanceDuration => {
-                let dw = self.alloc_tag(AppAction::DecWeight(ex_idx, set_idx));
-                let iw = self.alloc_tag(AppAction::IncWeight(ex_idx, set_idx));
-                theme::compact_stepper(
-                    scene,
-                    Some(parent),
-                    Rect::new(pad, y, step_w, step_h),
-                    &format!("{:.1}", cur_set.distance_km),
-                    Some("KM"),
-                    dw,
-                    iw,
-                    &pal,
-                    input,
-                );
-                let dr = self.alloc_tag(AppAction::DecReps(ex_idx, set_idx));
-                let ir = self.alloc_tag(AppAction::IncReps(ex_idx, set_idx));
-                theme::compact_stepper(
-                    scene,
-                    Some(parent),
-                    Rect::new(pad + step_w + 10.0, y, step_w, step_h),
-                    &format!("{}", (cur_set.duration_sec / 60).max(1)),
-                    Some("MIN"),
-                    dr,
-                    ir,
-                    &pal,
-                    input,
-                );
+                theme::compact_stepper(scene, Some(parent), l, &format!("{:.1}", set.distance_km), Some("KM"), dw, iw, &pal, input);
+                theme::compact_stepper(scene, Some(parent), r, &(set.duration_sec / 60).max(1).to_string(), Some("MIN"), dr, ir, &pal, input);
             }
-            TrackingType::BodyweightReps => {
-                let dw = self.alloc_tag(AppAction::DecWeight(ex_idx, set_idx));
-                let iw = self.alloc_tag(AppAction::IncWeight(ex_idx, set_idx));
-                let bw_unit = if self.data.use_lbs { "+LBS" } else { "+KG" };
-                let bw_val = if cur_set.weight_kg <= 0.01 {
-                    "BW".to_string()
-                } else {
-                    format!("+{:.1}", self.display_weight(cur_set.weight_kg))
+            TrackingType::BodyweightReps | TrackingType::WeightReps => {
+                let body = matches!(ex.tracking, TrackingType::BodyweightReps);
+                let v = match (body, set.weight_kg <= 0.01) {
+                    (true, true) => "BW".to_string(),
+                    (true, false) => format!("+{:.1}", self.display_weight(set.weight_kg)),
+                    _ => format!("{:.1}", self.display_weight(set.weight_kg)),
                 };
-                theme::compact_stepper(
-                    scene,
-                    Some(parent),
-                    Rect::new(pad, y, step_w, step_h),
-                    &bw_val,
-                    Some(bw_unit),
-                    dw,
-                    iw,
-                    &pal,
-                    input,
-                );
-                let dr = self.alloc_tag(AppAction::DecReps(ex_idx, set_idx));
-                let ir = self.alloc_tag(AppAction::IncReps(ex_idx, set_idx));
-                theme::compact_stepper(
-                    scene,
-                    Some(parent),
-                    Rect::new(pad + step_w + 10.0, y, step_w, step_h),
-                    &format!("{}", cur_set.reps),
-                    Some("REPS"),
-                    dr,
-                    ir,
-                    &pal,
-                    input,
-                );
-            }
-            TrackingType::WeightReps => {
-                let dw = self.alloc_tag(AppAction::DecWeight(ex_idx, set_idx));
-                let iw = self.alloc_tag(AppAction::IncWeight(ex_idx, set_idx));
-                theme::compact_stepper(
-                    scene,
-                    Some(parent),
-                    Rect::new(pad, y, step_w, step_h),
-                    &format!("{:.1}", self.display_weight(cur_set.weight_kg)),
-                    Some(unit_upper),
-                    dw,
-                    iw,
-                    &pal,
-                    input,
-                );
-                let dr = self.alloc_tag(AppAction::DecReps(ex_idx, set_idx));
-                let ir = self.alloc_tag(AppAction::IncReps(ex_idx, set_idx));
-                theme::compact_stepper(
-                    scene,
-                    Some(parent),
-                    Rect::new(pad + step_w + 10.0, y, step_w, step_h),
-                    &format!("{}", cur_set.reps),
-                    Some("REPS"),
-                    dr,
-                    ir,
-                    &pal,
-                    input,
-                );
+                let reps = self.camera_count().unwrap_or(set.reps).to_string();
+                theme::compact_stepper(scene, Some(parent), l, &v, Some(if self.data.use_lbs { "LBS" } else { "KG" }), dw, iw, &pal, input);
+                theme::compact_stepper(scene, Some(parent), r, &reps, Some("REPS"), dr, ir, &pal, input);
             }
         }
-        y += step_h + 12.0;
+        y += sh + 10.0;
 
-        // 6. BOTTOM SECTION: Full-Width Squircle Live Camera Feed (when Cam ON) OR Expanded Add Set + Up Next (when Cam OFF)
-        if cam_on {
-            let cam_pad = 10.0;
-            let cam_w = w - cam_pad * 2.0;
-            let cam_h = 264.0;
-            let cam_rect = Rect::new(cam_pad, y, cam_w, cam_h);
-            let pose_card = scene.insert(
-                Some(parent),
-                cam_rect,
-                Primitive::Rect {
-                    fill: Color::rgb(12, 15, 22),
-                    radius: 26.0,
-                    border_color: Some(pal.border_strong),
-                    border_width: 1.2,
-                },
-            );
-
-            // Preview / fallback translucent top pill with red live dot
-            let top_pill = scene.insert(
-                Some(pose_card),
-                Rect::new(12.0, 12.0, 108.0, 26.0),
-                Primitive::Rect {
-                    fill: Color::rgba(10, 13, 20, 120),
-                    radius: 13.0,
-                    border_color: Some(Color::rgba(255, 255, 255, 40)),
-                    border_width: 0.8,
-                },
-            );
-            scene.insert(
-                Some(top_pill),
-                Rect::new(10.0, 9.0, 8.0, 8.0),
-                Primitive::Circle { cx: 4.0, cy: 4.0, radius: 4.0, fill: Color::rgb(239, 68, 68), stroke: None },
-            );
-            label_weighted(
-                scene,
-                Some(top_pill),
-                Rect::new(24.0, 0.0, 78.0, 26.0),
-                "LIVE CAM",
-                3,
-                11.5,
-                Color::rgb(248, 250, 252),
-                TextAlign::Left,
-                VerticalAlign::Center,
-            );
-
-            if native_visible {
-                scene.register_media_slot(
-                    Some(parent),
-                    cam_rect,
-                    "live_pose://heavy".to_string(),
-                    true,
-                    1.0,
-                    true,
-                    26.0,
-                );
+        let add_tag = self.alloc_tag(AppAction::AddSet(ex_idx));
+        theme::secondary_btn(scene, Some(parent), Rect::new(pad, y, cw, 42.0), self.tr("Add Set"), Some(NavIcon::Plus), add_tag, &pal, input);
+        y += 52.0;
+        if set_idx + 1 >= ex.sets.len() {
+            if let Some(nx) = aw.exercises.get(ex_idx + 1) {
+                let nc = theme::card(scene, Some(parent), Rect::new(pad, y, cw, 64.0), CardTone::Surface, 14.0, &pal);
+                self.draw_figure(scene, nc, Rect::new(6.0, 6.0, 52.0, 52.0), nx.exercise_id, &pal);
+                draw_nav_icon(scene, Some(nc), Rect::new(70.0, 24.0, 16.0, 16.0), NavIcon::Skip, pal.telemetry, 1.9);
+                label_weighted(scene, Some(nc), Rect::new(94.0, 0.0, cw - 106.0, 64.0), super::library::short_name(&nx.exercise_name), 2, 14.5, pal.text_primary, TextAlign::Left, VerticalAlign::Center);
+                y += 74.0;
             }
-            y += cam_h + 12.0;
-        } else {
-            let add_tag = self.alloc_tag(AppAction::AddSet(ex_idx));
-            theme::secondary_btn(scene, Some(parent), Rect::new(pad, y, cw, 42.0), self.tr("Add Set"), Some(NavIcon::Plus), add_tag, &pal, input);
-            y += 54.0;
-            if set_idx + 1 >= ex.sets.len() {
-                if let Some(nx) = aw.exercises.get(ex_idx + 1) {
-                    let nc = theme::card(scene, Some(parent), Rect::new(pad, y, cw, 64.0), CardTone::Surface, 14.0, &pal);
-                    self.draw_figure(scene, nc, Rect::new(6.0, 6.0, 52.0, 52.0), nx.exercise_id, &pal);
-                    draw_nav_icon(scene, Some(nc), Rect::new(70.0, 24.0, 16.0, 16.0), NavIcon::Skip, pal.telemetry, 1.9);
-                    label_weighted(scene, Some(nc), Rect::new(94.0, 0.0, cw - 106.0, 64.0), super::library::short_name(&nx.exercise_name), 2, 14.5, pal.text_primary, TextAlign::Left, VerticalAlign::Center);
-                    y += 74.0;
+        }
+        y + 8.0
+    }
+
+    /// The live card: the camera picture, the joints on it, and the count in large numbers.
+    #[allow(clippy::too_many_arguments)]
+    fn build_camera_card(&mut self, scene: &mut Scene, parent: ElementId, rect: Rect, ex: &WorkoutExercise, _ex_idx: usize, set_idx: usize, live: bool, input: &InteractionEngine) {
+        use crate::live::{CamState, Hint};
+        let pal = theme::palette(self.data.dark_mode);
+        let (cw, ch) = (rect.w, rect.h);
+        let stage = theme::glass(scene, Some(parent), rect, 22.0, None, &pal);
+        let tag = self.alloc_tag(AppAction::GuidedPage(1));
+        scene.set_interactive(stage, tag, true);
+        self.pager_tag = Some(tag);
+        self.cam_wanted = live;
+        self.live.shape(cw / ch);
+
+        let Some(shot) = self.live.shot() else {
+            let state = self.live.state();
+            let text = match state {
+                CamState::Refused => self.tr("Camera is not allowed"),
+                CamState::Missing => self.tr("Camera is not available"),
+                _ => self.tr("The picture stays on this phone"),
+            };
+            draw_nav_icon(scene, Some(stage), Rect::new(cw * 0.5 - 22.0, ch * 0.5 - 68.0, 44.0, 44.0), NavIcon::Camera, pal.accent_text(), 2.2);
+            label_weighted(scene, Some(stage), Rect::new(16.0, ch * 0.5 - 14.0, cw - 32.0, 26.0), text, 2, 15.0, pal.text_primary, TextAlign::Center, VerticalAlign::Center);
+            if matches!(state, CamState::Refused | CamState::Missing) {
+                let t = self.alloc_tag(AppAction::CameraAllow);
+                theme::primary_cta(scene, Some(stage), Rect::new(cw * 0.5 - 80.0, ch * 0.5 + 24.0, 160.0, 46.0), if state == CamState::Refused { self.tr("Allow") } else { self.tr("Try again") }, None, t, &pal, input);
+            }
+            return;
+        };
+        scene.insert(Some(stage), Rect::new(0.0, 0.0, cw, ch), Primitive::ImageRgba { width: shot.w, height: shot.h, pixels: shot.rgba.clone(), radius: 22.0 });
+
+        let (yellow, green) = (Color::rgb(250, 204, 21), Color::rgb(74, 222, 128));
+        let on = if self.cam_set.deep() { green } else { yellow };
+        if let Some(p) = &self.cam_set.pose {
+            let c = shot.cut;
+            let at = |j: usize| ((p[j].x - c.x) / c.w * cw, (p[j].y - c.y) / c.h * ch);
+            let inside = |j: usize| {
+                let (x, y) = at(j);
+                p[j].seen() && x > 4.0 && y > 4.0 && x < cw - 4.0 && y < ch - 4.0
+            };
+            const BONES: [(usize, usize); 12] = [(11, 12), (11, 13), (13, 15), (12, 14), (14, 16), (11, 23), (12, 24), (23, 24), (23, 25), (25, 27), (24, 26), (26, 28)];
+            for (a, b) in BONES {
+                if inside(a) && inside(b) {
+                    scene.insert(Some(stage), Rect::new(0.0, 0.0, cw, ch), Primitive::Path { points: vec![at(a), at(b)], closed: false, stroke: Some((on, 4.0)) });
+                }
+            }
+            for j in [11usize, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28] {
+                if inside(j) {
+                    let (x, y) = at(j);
+                    scene.insert(Some(stage), Rect::new(x - 5.0, y - 5.0, 10.0, 10.0), Primitive::Circle { cx: 5.0, cy: 5.0, radius: 4.6, fill: Color::WHITE, stroke: None });
                 }
             }
         }
 
-        y + 12.0
+        let pane = Color::rgba(10, 13, 20, 158);
+        let ink = Color::rgb(248, 250, 252);
+        if self.cam_set.signal.is_some() {
+            // large enough to read from across the room; it swells a little with every repetition
+            let target = ex.sets.get(set_idx).map_or(0, |s| s.reps);
+            let n = self.cam_set.reps();
+            let t = ((self.cam_clock - self.cam_set.rep_at) / 0.34).clamp(0.0, 1.0);
+            let grow = (1.0 - t).powi(3) * 10.0;
+            let wide = if n > 9 { 132.0 } else { 92.0 };
+            let full = wide + if target > 9 { 46.0 } else { 34.0 };
+            let b = scene.insert(Some(stage), Rect::new(14.0, ch - 104.0, full, 90.0), Primitive::Rect { fill: pane, radius: 26.0, border_color: Some(Color::rgba(255, 255, 255, 34)), border_width: 1.0 });
+            label_weighted(scene, Some(b), Rect::new(12.0, 0.0, wide - 14.0, 88.0), &n.to_string(), 3, 66.0 + grow, if target > 0 && n >= target { green } else { yellow }, TextAlign::Center, VerticalAlign::Center);
+            label_weighted(scene, Some(b), Rect::new(wide - 6.0, 44.0, full - wide, 28.0), &format!("/{target}"), 3, 20.0, ink, TextAlign::Left, VerticalAlign::Center);
+            // how far into the movement the body is
+            let h = ch * 0.62;
+            let bar = scene.insert(Some(stage), Rect::new(cw - 26.0, ch - h - 14.0, 12.0, h), Primitive::Rect { fill: pane, radius: 6.0, border_color: None, border_width: 0.0 });
+            let f = (h * self.cam_set.progress()).max(12.0);
+            scene.insert(Some(bar), Rect::new(0.0, h - f, 12.0, f), Primitive::Rect { fill: on, radius: 6.0, border_color: None, border_width: 0.0 });
+        }
+        let hint = if self.live.model_failed() {
+            Some(self.tr("Mirror only on this phone"))
+        } else if !self.live.model_ready() {
+            Some(self.tr("Getting ready…"))
+        } else {
+            self.cam_set.hint.map(|h| match h {
+                Hint::GetIn => self.tr("Stand in the picture"),
+                Hint::ShowLegs => self.tr("Step back: show your legs"),
+                Hint::ShowArms => self.tr("Step back: show your arms"),
+                Hint::Further => self.tr("Go a little further"),
+            })
+        };
+        if let Some(t) = hint {
+            let pw = (t.chars().count() as f32 * 9.0 + 36.0).min(cw - 24.0);
+            let p = scene.insert(Some(stage), Rect::new((cw - pw) * 0.5, 14.0, pw, 40.0), Primitive::Rect { fill: pane, radius: 17.0, border_color: None, border_width: 0.0 });
+            label_weighted(scene, Some(p), Rect::new(8.0, 0.0, pw - 16.0, 40.0), t, 3, 16.0, ink, TextAlign::Center, VerticalAlign::Center);
+        }
     }
 
     pub(crate) fn build_guided_workout_bottom_bar(
@@ -1545,172 +1442,6 @@ impl ReppApp {
     // ============================================================
     // 6. BLURRED SET TYPE BOTTOM SHEET & CANCEL CONFIRM OVERLAY
     // ============================================================
-
-    pub(crate) fn build_set_type_bottom_sheet(
-        &mut self,
-        scene: &mut Scene,
-        root: ElementId,
-        w: f32,
-        h: f32,
-        ex_idx: usize,
-        set_idx: usize,
-        _tokens: &StyleTokens,
-        input: &InteractionEngine,
-    ) {
-        let pal = theme::palette(self.data.dark_mode);
-        let backdrop = blur_backdrop(
-            scene,
-            Some(root),
-            Rect::new(0.0, 0.0, w, h),
-            12.0,
-            Color::rgb(5, 7, 11),
-            0.62,
-            0.0,
-        );
-        let close_tag = self.alloc_tag(AppAction::CloseSetTypeSheet);
-        scene.set_interactive(backdrop, close_tag, true);
-
-        let current_type = self
-            .active_workout
-            .as_ref()
-            .and_then(|aw| aw.exercises.get(ex_idx))
-            .and_then(|ex| ex.sets.get(set_idx))
-            .map(|s| s.set_type);
-
-        let sheet_h = 308.0 + self.safe_bottom;
-        let sheet_y = h - sheet_h;
-        let sw = w - 20.0;
-        let sheet = theme::card(
-            scene,
-            Some(root),
-            Rect::new(10.0, sheet_y, sw, sheet_h - 8.0),
-            CardTone::Elevated,
-            22.0,
-            &pal,
-        );
-
-        // Top drag handle pill
-        scene.insert(
-            Some(sheet),
-            Rect::new((sw - 40.0) * 0.5, 10.0, 40.0, 4.0),
-            Primitive::Rect {
-                fill: pal.border_strong,
-                radius: 2.0,
-                border_color: None,
-                border_width: 0.0,
-            },
-        );
-
-
-        let items = [
-            (
-                "W",
-                self.tr("Warmup"),
-                pal.warning,
-                SetType::Warmup,
-            ),
-            (
-                "N",
-                self.tr("Normal"),
-                pal.accent,
-                SetType::Normal,
-            ),
-            (
-                "D",
-                self.tr("Drop"),
-                pal.telemetry,
-                SetType::Drop,
-            ),
-            (
-                "F",
-                self.tr("Failure"),
-                pal.danger_text,
-                SetType::Failure,
-            ),
-        ];
-
-        let mut sy = 26.0;
-        for (badge, title, col, st) in items {
-            let tag = self.alloc_tag(AppAction::SelectSetType(ex_idx, set_idx, st));
-            let selected = current_type == Some(st);
-            let hovered = input.hovered == Some(tag);
-            let tone = if selected {
-                CardTone::AccentTint(col)
-            } else if hovered {
-                CardTone::Surface
-            } else {
-                CardTone::Nested
-            };
-            let row = theme::card(
-                scene,
-                Some(sheet),
-                Rect::new(14.0, sy, sw - 28.0, 50.0),
-                tone,
-                14.0,
-                &pal,
-            );
-            scene.set_interactive(row, tag, true);
-
-            // Color-coded badge
-            let b_box = scene.insert(
-                Some(row),
-                Rect::new(12.0, 8.0, 34.0, 34.0),
-                Primitive::Rect {
-                    fill: theme::with_alpha(col, 34),
-                    radius: 10.0,
-                    border_color: Some(theme::with_alpha(col, 92)),
-                    border_width: 1.0,
-                },
-            );
-            label_weighted(
-                scene,
-                Some(b_box),
-                Rect::new(0.0, 0.0, 34.0, 34.0),
-                badge,
-                3,
-                13.5,
-                col,
-                TextAlign::Center,
-                VerticalAlign::Center,
-            );
-
-            label_weighted(
-                scene,
-                Some(row),
-                Rect::new(58.0, 0.0, sw - 118.0, 50.0),
-                title,
-                3,
-                14.0,
-                pal.text_primary,
-                TextAlign::Left,
-                VerticalAlign::Center,
-            );
-
-            if selected {
-                draw_nav_icon(
-                    scene,
-                    Some(row),
-                    Rect::new(sw - 62.0, 16.0, 18.0, 18.0),
-                    NavIcon::Check,
-                    col,
-                    2.2,
-                );
-            }
-
-            sy += 56.0;
-        }
-
-        let rem_tag = self.alloc_tag(AppAction::RemoveSet(ex_idx, set_idx));
-        theme::destructive_btn(
-            scene,
-            Some(sheet),
-            Rect::new(14.0, sy + 6.0, sw - 28.0, 44.0),
-            self.tr("Remove Set"),
-            rem_tag,
-            &pal,
-            input,
-        );
-    }
 
     pub(crate) fn build_cancel_confirm_overlay(
         &mut self,
@@ -2210,209 +1941,6 @@ impl ReppApp {
     // ============================================================
     // 8. ROUTINE RULES & EXERCISE FORM TIPS POPUP OVERLAY
     // ============================================================
-
-    pub(crate) fn build_tips_popup_overlay(
-        &mut self,
-        scene: &mut Scene,
-        root: ElementId,
-        w: f32,
-        h: f32,
-        _tokens: &StyleTokens,
-        input: &InteractionEngine,
-    ) {
-        let pal = theme::palette(self.data.dark_mode);
-
-        // Fullscreen blurred backdrop (tap outside to dismiss)
-        blur_backdrop(
-            scene,
-            Some(root),
-            Rect::new(0.0, 0.0, w, h),
-            20.0,
-            Color::rgb(5, 7, 11),
-            0.76,
-            0.0,
-        );
-        let dismiss_tag = self.alloc_tag(AppAction::CloseTipsPopup);
-        let bg_hit = scene.insert(Some(root), Rect::new(0.0, 0.0, w, h), Primitive::None);
-        scene.set_interactive(bg_hit, dismiss_tag, true);
-
-        // Resolve current context: active workout exercise OR viewed routine
-        let mut header_title = self.tr("Tips").to_string();
-        let mut muscle_line = String::new();
-        let mut rules_lines: Vec<String> = vec![format!("{}s", self.data.default_rest_sec)];
-        let mut form_tips: Vec<String> = Vec::new();
-
-        if let Some(ref aw) = self.active_workout {
-            let ex_idx = aw.guided_ex_idx.min(aw.exercises.len().saturating_sub(1));
-            if let Some(aex) = aw.exercises.get(ex_idx) {
-                header_title = super::library::short_name(&aex.exercise_name).to_string();
-                let sets_n = aex.sets.len();
-                let reps_n = aex.sets.first().map(|s| s.reps).unwrap_or(8);
-                rules_lines[0] = format!(
-                    "{} × {}   ·   {}s",
-                    sets_n, reps_n, self.data.default_rest_sec
-                );
-                if let Some(ex_meta) = self.exercises.iter().find(|e| e.id == aex.exercise_id) {
-                    let sec = if ex_meta.secondary_muscles.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" · {}", ex_meta.secondary_muscles.join(", "))
-                    };
-                    muscle_line = format!(
-                        "{}{}  ·  {}",
-                        ex_meta.primary_muscle, sec, ex_meta.equipment
-                    );
-                    form_tips = if !ex_meta.form_tips.is_empty() {
-                        ex_meta.form_tips.iter().take(4).cloned().collect()
-                    } else {
-                        ex_meta.how_to.iter().take(4).cloned().collect()
-                    };
-                }
-            }
-        } else if let ActiveModal::ViewRoutine { routine_idx, .. } = self.modal {
-            if let Some(r) = self.data.routines.get(routine_idx) {
-                header_title = r.name.clone();
-                let total_sets: u32 = r.exercises.iter().map(|e| e.default_sets).sum();
-                muscle_line = if self.data.language == Language::Tamil { format!("{} எக்சர்சைஸ் · {} செட்", r.exercises.len(), total_sets) } else { format!("{} exercises  ·  {} total sets", r.exercises.len(), total_sets) };
-                for (i, re) in r.exercises.iter().take(4).enumerate() {
-                    form_tips.push(format!(
-                        "{}. {} — {}×{} ({:.0} {})",
-                        i + 1,
-                        re.exercise_name,
-                        re.default_sets,
-                        re.default_reps,
-                        self.display_weight(re.default_weight_kg),
-                        self.weight_unit()
-                    ));
-                }
-            }
-        }
-
-        if form_tips.is_empty() {
-            form_tips = vec![
-                self.tr("Brace your core and keep a neutral spine throughout every rep.").to_string(),
-                self.tr("Use full range of motion before increasing working weight.").to_string(),
-                self.tr("Warm up with 1–2 lighter sets before your top working sets.").to_string(),
-            ];
-        }
-
-        let card_w = (w - 32.0).min(380.0);
-        let card_h = (h - self.safe_top - self.safe_bottom - 96.0).clamp(320.0, 400.0);
-        let card_x = (w - card_w) * 0.5;
-        let card_y = ((h - card_h) * 0.5).max(self.safe_top + 24.0);
-
-        let glass_spec = GlassMaterial::frosted()
-            .blur(26.0)
-            .clarity(0.76)
-            .edge_glow(0.55)
-            .tint(if pal.dark { Color::rgb(14, 18, 28) } else { Color::rgb(245, 248, 255) })
-            .tint_opacity(if pal.dark { 0.72 } else { 0.84 });
-        let modal = glass_panel(
-            scene,
-            Some(root),
-            Rect::new(card_x, card_y, card_w, card_h),
-            24.0,
-            glass_spec,
-            Some(if pal.dark { Color::rgba(255, 255, 255, 44) } else { Color::rgba(15, 23, 42, 32) }),
-        );
-        // Stop clicks inside card from dismissing
-        scene.set_interactive(modal, WidgetTag(999_996), false);
-        let inner_w = card_w - 36.0;
-        let mut cy = 18.0;
-
-        // Top badge + close X
-        let x_tag = self.alloc_tag(AppAction::CloseTipsPopup);
-        let xbtn = scene.insert(
-            Some(modal),
-            Rect::new(card_w - 48.0, cy - 4.0, 32.0, 32.0),
-            Primitive::Rect {
-                fill: pal.surface_nested,
-                radius: 16.0,
-                border_color: None,
-                border_width: 0.0,
-            },
-        );
-        scene.set_interactive(xbtn, x_tag, true);
-        label_weighted(
-            scene,
-            Some(xbtn),
-            Rect::new(0.0, 0.0, 32.0, 32.0),
-            "×",
-            3,
-            18.0,
-            pal.text_muted,
-            TextAlign::Center,
-            VerticalAlign::Center,
-        );
-        cy += 22.0;
-
-        label_weighted(
-            scene,
-            Some(modal),
-            Rect::new(18.0, cy, inner_w - 34.0, 24.0),
-            &header_title,
-            3,
-            18.0,
-            pal.text_primary,
-            TextAlign::Left,
-            VerticalAlign::Center,
-        );
-        cy += 24.0;
-        label_weighted(
-            scene,
-            Some(modal),
-            Rect::new(18.0, cy, inner_w, 16.0),
-            &muscle_line,
-            1,
-            11.5,
-            pal.text_muted,
-            TextAlign::Left,
-            VerticalAlign::Center,
-        );
-        cy += 24.0;
-
-        for rule in &rules_lines {
-            draw_nav_icon(scene, Some(modal), Rect::new(18.0, cy + 2.0, 16.0, 16.0), NavIcon::Target, pal.accent_text(), 1.9);
-            label_weighted(scene, Some(modal), Rect::new(42.0, cy, inner_w - 24.0, 20.0), rule, 2, 14.0, pal.text_primary, TextAlign::Left, VerticalAlign::Center);
-            cy += 34.0;
-        }
-
-        let max_tips_y = card_h - 74.0;
-        for (idx, tip) in form_tips.iter().enumerate() {
-            if cy + 32.0 > max_tips_y {
-                break;
-            }
-            let trimmed = tip.trim();
-            let has_num = trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) && trimmed.contains(". ");
-            let txt = if has_num { trimmed.to_string() } else { format!("{}. {}", idx + 1, trimmed) };
-            let h_used = wrapped_text(
-                scene,
-                Some(modal),
-                18.0,
-                cy,
-                inner_w,
-                &txt,
-                0,
-                12.5,
-                17.0,
-                pal.text_muted,
-            );
-            cy += h_used.max(22.0) + 8.0;
-        }
-
-        // Bottom Got It button
-        let ok_tag = self.alloc_tag(AppAction::CloseTipsPopup);
-        theme::primary_cta(
-            scene,
-            Some(modal),
-            Rect::new(18.0, card_h - 62.0, inner_w, 44.0),
-            self.tr("Got It"),
-            Some(NavIcon::Check),
-            ok_tag,
-            &pal,
-            input,
-        );
-    }
 
     // ============================================================
     // 9. FIRST-LAUNCH INTERACTIVE ONBOARDING TUTORIAL

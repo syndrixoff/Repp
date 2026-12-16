@@ -2,6 +2,18 @@ use crate::models::Gender;
 use super::super::*;
 use crate::theme::CardTone;
 
+/// Work by others that is part of the app: name, what it is used for, licence.
+/// Kept in step with NOTICE.md.
+const CREDITS: &[(&str, &str, &str)] = &[
+    ("Z-Anatomy", "Muscle areas of the 3D bodies, adapted to our figures. By Gauthier Kervyn and Marcin Zielinski. z-anatomy.com", "CC BY-SA 4.0"),
+    ("BodyParts3D", "Anatomy that Z-Anatomy is built on. The Database Center for Life Science, Japan.", "CC BY-SA 2.1 Japan"),
+    ("MakeHuman / MPFB", "Skeleton of the 3D bodies. makehumancommunity.org", "CC0"),
+    ("BlazePose", "Finds your joints in camera mode, on the phone only. From MediaPipe by Google, converted to ONNX.", "Apache 2.0"),
+    ("Pocket TTS", "The coach's voice, made on the phone. By Kyutai, with Indian languages by Thanushttk, 8-bit weights.", "CC BY 4.0"),
+    ("TRELLIS.2", "Made some of the 3D equipment from pictures. Microsoft.", "MIT"),
+    ("Rust libraries", "winit, ndk, tract, serde, zune-jpeg and others.", "MIT / Apache 2.0"),
+];
+
 impl ReppApp {
     // ============================================================
     // 5. QUESTS TAB — Obsidian Volt Redesign
@@ -454,12 +466,14 @@ impl ReppApp {
 
         // 3. Settings
         let rh = 56.0;
-        let set = theme::card(scene, Some(parent), Rect::new(pad, y, cw, rh * 5.0), CardTone::Surface, 16.0, &pal);
+        let set = theme::card(scene, Some(parent), Rect::new(pad, y, cw, rh * 7.0), CardTone::Surface, 16.0, &pal);
         let rows = [
             (NavIcon::Moon, self.tr("Dark Mode")),
             (NavIcon::Barbell, self.tr("Weight unit")),
             (NavIcon::Library, self.tr("Language")),
             (NavIcon::Person, self.tr("Figure")),
+            (NavIcon::Bulb, self.tr("Coach voice")),
+            (NavIcon::Play, self.tr("Speaker")),
             (NavIcon::Info, self.tr("App tour")),
         ];
         for (i, (icon, label)) in rows.into_iter().enumerate() {
@@ -474,7 +488,11 @@ impl ReppApp {
         let switch_oy = ((self.safe_top + 54.0 + y + 28.0 - self.scroll.offset_y) / self.last_screen_h.max(1.0)).clamp(0.08, 0.94);
         let ttag = self.alloc_tag(AppAction::ToggleThemeAt(switch_ox, switch_oy));
         toggle(scene, Some(set), Rect::new(cw - 68.0, 14.0, 52.0, 28.0), self.data.dark_mode, &tok, ttag, input);
-        let pairs: [(usize, [(&str, bool, AppAction); 2]); 3] = [
+        let vtag = self.alloc_tag(AppAction::CameraVoice);
+        toggle(scene, Some(set), Rect::new(cw - 68.0, rh * 4.0 + 14.0, 52.0, 28.0), self.data.voice_on, &tok, vtag, input);
+        let siren = crate::voice::speaker(self.data.gender, self.data.voice) == "siren";
+        let pairs: [(usize, [(&str, bool, AppAction); 2]); 4] = [
+            (5, [("Siren", siren, AppAction::SetVoice(Gender::Female)), ("Archer", !siren, AppAction::SetVoice(Gender::Male))]),
             (1, [("kg", !self.data.use_lbs, AppAction::ToggleUnit), ("lb", self.data.use_lbs, AppAction::ToggleUnit)]),
             (
                 2,
@@ -499,8 +517,33 @@ impl ReppApp {
             }
         }
         let tour = self.alloc_tag(AppAction::OpenOnboarding);
-        theme::icon_btn(scene, Some(set), Rect::new(cw - 56.0, rh * 4.0 + 9.0, 40.0, 38.0), NavIcon::Play, theme::Tone::Plain, tour, &pal, input);
-        y += rh * 5.0 + 14.0;
+        theme::icon_btn(scene, Some(set), Rect::new(cw - 56.0, rh * 6.0 + 9.0, 40.0, 38.0), NavIcon::Play, theme::Tone::Plain, tour, &pal, input);
+        y += rh * 7.0 + 14.0;
+
+        // Credits: folded until asked for
+        let open = self.credits_open;
+        let names_w = cw - 64.0;
+        let bodies: Vec<(&str, &str, &str)> = CREDITS.to_vec();
+        let lines = |t: &str, size: f32| (t.chars().count() as f32 * size * 0.53 / names_w).ceil().max(1.0);
+        let body_h: f32 = if open { bodies.iter().map(|b| 22.0 + lines(b.1, 13.0) * 18.0 + 18.0 + 16.0).sum::<f32>() + 8.0 } else { 0.0 };
+        let cc = theme::card(scene, Some(parent), Rect::new(pad, y, cw, rh + body_h), CardTone::Surface, 16.0, &pal);
+        let ctag = self.alloc_tag(AppAction::ToggleCredits);
+        let head = scene.insert(Some(cc), Rect::new(0.0, 0.0, cw, rh), Primitive::Rect { fill: Color::TRANSPARENT, radius: 16.0, border_color: None, border_width: 0.0 });
+        scene.set_interactive(head, ctag, true);
+        draw_nav_icon(scene, Some(head), Rect::new(16.0, 18.0, 20.0, 20.0), NavIcon::Info, pal.accent_text(), 1.9);
+        label_weighted(scene, Some(head), Rect::new(48.0, 0.0, cw - 110.0, rh), self.tr("Credits"), 2, 14.5, pal.text_primary, TextAlign::Left, VerticalAlign::Center);
+        draw_nav_icon(scene, Some(head), Rect::new(cw - 40.0, 18.0, 20.0, 20.0), if open { NavIcon::Minus } else { NavIcon::ChevronDown }, pal.text_muted, 1.9);
+        if open {
+            let mut cy = rh + 2.0;
+            for (name, what, licence) in bodies {
+                label_weighted(scene, Some(cc), Rect::new(48.0, cy, names_w, 20.0), name, 3, 14.0, pal.text_primary, TextAlign::Left, VerticalAlign::Center);
+                cy += 22.0;
+                cy += wrapped_text(scene, Some(cc), 48.0, cy, names_w, what, 0, 13.0, 18.0, pal.text_muted).max(18.0);
+                label_weighted(scene, Some(cc), Rect::new(48.0, cy, names_w, 18.0), licence, 2, 12.0, pal.accent_text(), TextAlign::Left, VerticalAlign::Center);
+                cy += 34.0;
+            }
+        }
+        y += rh + body_h + 14.0;
 
         // 4. Default Rest Timer Card
         let rest_card = theme::card(

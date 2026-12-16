@@ -46,7 +46,7 @@ enum Key {
 type Done = (Key, usize, bool, Option<RgbaImage>);
 
 pub struct Figures {
-    specs: Vec<Spec>,
+    specs: HashMap<usize, Spec>,
     stills: HashMap<(usize, bool, Size), Option<RgbaImage>>,
     order: Vec<(usize, bool, Size)>,
     waiting: HashSet<Key>,
@@ -63,7 +63,7 @@ fn run(st: &mut Studio, j: &Job) -> Option<RgbaImage> {
 
 impl Figures {
     pub fn new(loader: &dyn AssetLoader, exercises: &[Exercise]) -> Figures {
-        let specs = exercises.iter().map(|e| spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle)).collect();
+        let specs = exercises.iter().map(|e| (e.id, spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle))).collect();
         let files: HashMap<&str, Vec<u8>> = FILES.iter().filter_map(|f| Some((*f, loader.load_bytes(&format!("figure/{f}"))?))).collect();
         let make = move || Studio::new(|n| files.get(n).cloned());
         let mut me = Figures { specs, stills: HashMap::new(), order: Vec::new(), waiting: HashSet::new(), live: None, direct: None, link: None };
@@ -115,7 +115,7 @@ impl Figures {
     }
 
     pub fn spec(&self, id: usize) -> Option<&Spec> {
-        self.specs.get(id.checked_sub(1)?)
+        self.specs.get(&id)
     }
 
     fn collect(&mut self) {

@@ -629,14 +629,7 @@ pub fn hinge(r: &mut Rig, o: &O, a: f32, _t: f32) {
                 r.hold(s, v3(sg(s) * w, q.y + 0.01, (q.z - dz).max(0.23)), FW, 0.0175, v3(sg(s) * 0.5, 1.0, 0.0), 0.0, 0.0);
             }
             let c = r.handle(L, 0.0175).0.lerp(r.handle(R, 0.0175).0, 0.5);
-            let p = &mut r.prop;
-            let k = [v3(0.33, -0.20, 0.0), v3(0.33, 0.20, 0.0), v3(0.13, 0.36, 0.0), v3(-0.13, 0.36, 0.0), v3(-0.33, 0.20, 0.0), v3(-0.33, -0.20, 0.0), v3(-0.13, -0.36, 0.0), v3(0.13, -0.36, 0.0), v3(0.33, -0.20, 0.0)];
-            for w in k.windows(2) {
-                p.rod(c + w[0], c + w[1], 0.0155, STEEL);
-            }
-            for s in [-1.0, 1.0] {
-                p.rod(c + v3(s * 0.33, 0.0, 0.0), c + v3(s * 0.74, 0.0, 0.0), 0.024, STEEL);
-            }
+            r.gear.push(("trap_bar", Xf::new(M3::ID, c)));
             for s in [-1.0, 1.0] {
                 r.plate(c + v3(s * 0.50, 0.0, 0.0), V3::X, 0.225);
             }
@@ -915,8 +908,8 @@ pub fn legs(r: &mut Rig, o: &O, a: f32, t: f32) {
         }
         5 => {
             let z = 0.30 * r.s();
-            let s = ((z - 0.06) / r.torso).asin().to_degrees();
-            r.body(-90.0 - s, 0.0, 0.0, 0.0, s * 0.8);
+            let s = ((z - 0.09) / r.torso).asin().to_degrees();
+            r.body(-90.0 - s, 0.0, 0.0, 0.0, s);
             r.hips_at(v3(0.0, 0.0, z));
             let h = r.hips();
             let ball = o.g != G::Trx && o.sup != 2.0;
@@ -1110,8 +1103,8 @@ pub fn hip(r: &mut Rig, o: &O, a: f32, t: f32) {
             let (s, c) = (t * std::f32::consts::TAU).sin_cos();
             match o.k {
                 1 => r.leg_fk(x, mix(84.0, -10.0, a), 2.0, 0.0, if o.sup == 2.0 { mix(90.0, 4.0, a) } else { mix(94.0, 84.0, a) }, 0.0),
-                5 => r.leg_fk(x, 84.0, mix(0.0, 52.0, a), 0.0, 92.0, 0.0),
-                _ => r.leg_fk(x, 60.0 + 34.0 * c, 24.0 + 22.0 * s, 0.0, 92.0, 0.0),
+                5 => r.leg_fk(x, 84.0, mix(0.0, 52.0, a), 0.0, 92.0, 55.0 * (1.0 - a)),
+                _ => r.leg_fk(x, 70.0 + 24.0 * c, 38.0 + 12.0 * s, 0.0, 84.0 + 24.0 * c, 20.0),
             }
             match o.g {
                 G::Band => r.loop_band(-0.16),
@@ -1533,7 +1526,7 @@ pub fn getup(r: &mut Rig, o: &O, a: f32, _t: f32) {
         r.hips_at(v3(0.0, 0.0, mix(0.22, r.thigh + 0.05, e)));
         r.plant(x, 0.14, 0.44, 0.0, 6.0, 0.0);
         let kn = v3(0.12, mix(-0.30, 0.02, e), 0.055);
-        r.leg_ik(L, kn + v3(0.10 * (1.0 - e), r.shank * mix(0.2, 1.0, e), 0.03), FW + DN, Some(M3::rot(V3::X, 150.0)));
+        r.leg_ik(L, kn + v3(0.10 * (1.0 - e) + 0.26 * (e * std::f32::consts::PI).sin(), r.shank * mix(0.2, 1.0, e), 0.03), FW + DN, Some(M3::rot(V3::X, 150.0)));
         if e < 0.7 {
             r.palm(L, v3(0.50, 0.16, 0.0), v3(1.0, 0.3, 0.0), V3::Z, v3(0.2, 1.0, 0.0));
         } else {

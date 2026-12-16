@@ -1,6 +1,29 @@
 use crate::models::{Exercise, TrackingType};
 
 const EXERCISES_CSV: &str = include_str!("../assets/exercises.csv");
+/// "old number,kept number" for every exercise that was joined with another one.
+const MERGED_CSV: &str = include_str!("../assets/merged.csv");
+
+const REP_SIGNALS_CSV: &str = include_str!("../assets/rep_signals.csv");
+
+/// How to count repetitions of an exercise with the camera; `None` when there is nothing to count.
+pub fn rep_signal(id: usize) -> Option<crate::pose::Signal> {
+    REP_SIGNALS_CSV.lines().find_map(|l| {
+        let mut f = l.trim().split(',');
+        if f.next()?.parse() != Ok(id) {
+            return None;
+        }
+        Some(crate::pose::Signal { joint: f.next()?.parse().ok()?, start: f.next()?.parse().ok()?, end: f.next()?.parse().ok()?, apart: f.next()? == "1" })
+    })
+}
+
+/// The exercise that now stands for `id`, if it was joined with another one.
+pub fn merged_into(id: usize) -> Option<usize> {
+    MERGED_CSV.lines().find_map(|l| {
+        let (a, b) = l.split_once(',')?;
+        (a.trim().parse() == Ok(id)).then(|| b.trim().parse().ok()).flatten()
+    })
+}
 
 /// Deterministically classifies each exercise into its appropriate `TrackingType`
 /// based on exercise name, equipment, and primary muscle group.
@@ -98,7 +121,7 @@ pub fn classify_tracking_type(name: &str, equipment: &str, primary_muscle: &str)
 }
 
 pub fn load_exercises() -> Vec<Exercise> {
-    let mut list = Vec::with_capacity(1700);
+    let mut list = Vec::with_capacity(720);
     for (idx, line) in EXERCISES_CSV.lines().enumerate() {
         if idx == 0 || line.trim().is_empty() {
             continue;
@@ -107,43 +130,42 @@ pub fn load_exercises() -> Vec<Exercise> {
         if cols.len() < 7 {
             continue;
         }
-        let name = cols[0].trim().to_string();
-        let equipment = normalize_equipment(cols[1].trim());
-        let primary_muscle = cols[2].trim().to_string();
+        let Ok(id) = cols[0].trim().parse::<usize>() else { continue };
+        let name = cols[1].trim().to_string();
+        let equipment = normalize_equipment(cols[2].trim());
+        let primary_muscle = cols[3].trim().to_string();
         let secondary_muscles =
-            if cols[3].trim().eq_ignore_ascii_case("None") || cols[3].trim().is_empty() {
+            if cols[4].trim().eq_ignore_ascii_case("None") || cols[4].trim().is_empty() {
                 Vec::new()
             } else {
-                cols[3]
+                cols[4]
                     .split(',')
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
                     .collect()
             };
-        let how_to = cols[6]
+        let how_to = cols[5]
             .split('|')
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
-        let form_tips = if cols.len() >= 8 {
-            cols[7]
+        let form_tips = cols[6]
                 .split('|')
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
-                .collect()
-        } else {
-            Vec::new()
-        };
+                .collect();
+        let also = cols.get(7).map(|c| c.split('|').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
         let tracking = classify_tracking_type(&name, &equipment, &primary_muscle);
 
         list.push(Exercise {
-            id: idx,
+            id,
             name,
             equipment,
             primary_muscle,
             secondary_muscles,
             how_to,
             form_tips,
+            also,
             tracking,
         });
     }
@@ -196,6 +218,12 @@ pub const MUSCLE_FILTERS: &[&str] = &[
     "Glutes",
     "Calves",
     "Abdominals",
+    "Lower Back",
+    "Forearms",
+    "Adductors",
+    "Traps",
+    "Neck",
+    "Full Body",
     "Cardio",
 ];
 
@@ -216,7 +244,16 @@ mod tests {
     #[test]
     fn audit_all_exercises_tracking_types() {
         let exercises = load_exercises();
-        assert!(exercises.len() >= 1600, "Expected merged 1600+ exercises in assets/exercises.csv, got {}", exercises.len());
+        assert!(exercises.len() >= 700, "got {}", exercises.len());
+        let mut names: Vec<String> = exercises.iter().map(|e| e.name.to_lowercase()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), exercises.len(), "exercise names must be unique");
+        // every old number still leads to an exercise
+        for id in 1..=1637 {
+            let to = merged_into(id).unwrap_or(id);
+            assert!(exercises.iter().any(|e| e.id == to), "exercise {id} leads nowhere");
+        }
         let missing_howto = exercises.iter().filter(|e| e.how_to.is_empty()).count();
         let missing_tips = exercises.iter().filter(|e| e.form_tips.is_empty()).count();
         assert_eq!(missing_howto, 0, "Every exercise must have how_to steps");

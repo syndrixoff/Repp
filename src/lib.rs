@@ -3,250 +3,34 @@ pub mod exercise_db;
 pub mod figures;
 pub mod i18n;
 pub mod images;
+pub mod live;
 pub mod models;
+pub mod pose;
+pub mod search;
+pub mod tts;
 pub mod motion;
 pub mod storage;
+#[cfg(target_os = "android")]
+mod sys;
 pub mod theme;
+pub mod voice;
 
 #[cfg(target_os = "android")]
-mod android_bridge {
-    use std::ffi::{c_char, c_void, CString};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::OnceLock;
+static WAKE: std::sync::OnceLock<winit::event_loop::EventLoopProxy<()>> = std::sync::OnceLock::new();
 
-    use winit::event_loop::EventLoopProxy;
-
-    pub static BACK_PRESSED_PENDING: AtomicBool = AtomicBool::new(false);
-    pub static CAN_GO_BACK: AtomicBool = AtomicBool::new(false);
-    pub static WAKE_PROXY: OnceLock<EventLoopProxy<()>> = OnceLock::new();
-
-    #[no_mangle]
-    pub extern "C" fn Java_tech_syndrix_repp_MainActivity_nativeOnBackPressed(
-        _env: *mut c_void,
-        _cls: *mut c_void,
-    ) -> u8 {
-        if CAN_GO_BACK.load(Ordering::Acquire) {
-            BACK_PRESSED_PENDING.store(true, Ordering::Release);
-            if let Some(proxy) = WAKE_PROXY.get() {
-                let _ = proxy.send_event(());
-            }
-            1
-        } else {
-            0
-        }
-    }
-
-    #[derive(Clone, PartialEq)]
-    pub struct LastMediaState {
-        pub visible: bool,
-        pub x: i32,
-        pub y: i32,
-        pub w: i32,
-        pub h: i32,
-        pub asset: String,
-        pub playing: bool,
-        pub speed_q: i32,
-    }
-
-    pub unsafe fn call_update_native_media(
-        vm_ptr: *mut c_void,
-        activity_ptr: *mut c_void,
-        visible: bool,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        asset_path: &str,
-        playing: bool,
-        speed: f32,
-        corner_radius: f32,
-    ) {
-        if vm_ptr.is_null() || activity_ptr.is_null() {
-            return;
-        }
-        let vm = vm_ptr as *mut jni_sys::JavaVM;
-        let mut env_ptr: *mut c_void = std::ptr::null_mut();
-        let attach_fn = (**vm).AttachCurrentThread.unwrap();
-        if attach_fn(vm, &mut env_ptr, std::ptr::null_mut()) != 0
-            || env_ptr.is_null()
-        {
-            return;
-        }
-        let env = env_ptr as *mut jni_sys::JNIEnv;
-        let act = activity_ptr as jni_sys::jobject;
-        let get_cls = (**env).GetObjectClass.unwrap();
-        let cls = get_cls(env, act);
-        if cls.is_null() {
-            return;
-        }
-        let name = CString::new("updateNativeMedia").unwrap();
-        let sig = CString::new("(ZIIIILjava/lang/String;ZFF)V").unwrap();
-        let get_mid = (**env).GetMethodID.unwrap();
-        let mid = get_mid(env, cls, name.as_ptr() as *const c_char, sig.as_ptr() as *const c_char);
-        if !mid.is_null() {
-            let c_asset = CString::new(asset_path).unwrap_or_else(|_| CString::new("").unwrap());
-            let new_str = (**env).NewStringUTF.unwrap();
-            let j_asset = new_str(env, c_asset.as_ptr() as *const c_char);
-            let call_void = (**env).CallVoidMethod.unwrap();
-            call_void(
-                env,
-                act,
-                mid,
-                if visible { 1u32 } else { 0u32 },
-                x,
-                y,
-                w,
-                h,
-                j_asset,
-                if playing { 1u32 } else { 0u32 },
-                speed as f64,
-                corner_radius as f64,
-            );
-            let del_local = (**env).DeleteLocalRef.unwrap();
-            if !j_asset.is_null() {
-                del_local(env, j_asset as jni_sys::jobject);
-            }
-        }
-        let del_local = (**env).DeleteLocalRef.unwrap();
-        del_local(env, cls as jni_sys::jobject);
-    }
-
-    #[derive(Clone, PartialEq, Eq)]
-    pub struct LastLivePoseState {
-        pub visible: bool,
-        pub x: i32,
-        pub y: i32,
-        pub w: i32,
-        pub h: i32,
-    }
-
-    pub unsafe fn call_update_live_pose(
-        vm_ptr: *mut c_void,
-        activity_ptr: *mut c_void,
-        visible: bool,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        corner_radius: f32,
-    ) {
-        if vm_ptr.is_null() || activity_ptr.is_null() {
-            return;
-        }
-        let vm = vm_ptr as *mut jni_sys::JavaVM;
-        let mut env_ptr: *mut c_void = std::ptr::null_mut();
-        let attach_fn = (**vm).AttachCurrentThread.unwrap();
-        if attach_fn(vm, &mut env_ptr, std::ptr::null_mut()) != 0 || env_ptr.is_null() {
-            return;
-        }
-        let env = env_ptr as *mut jni_sys::JNIEnv;
-        let act = activity_ptr as jni_sys::jobject;
-        let get_cls = (**env).GetObjectClass.unwrap();
-        let cls = get_cls(env, act);
-        if cls.is_null() {
-            return;
-        }
-        let name = CString::new("updateLivePose").unwrap();
-        let sig = CString::new("(ZIIIIF)V").unwrap();
-        let get_mid = (**env).GetMethodID.unwrap();
-        let mid = get_mid(env, cls, name.as_ptr() as *const c_char, sig.as_ptr() as *const c_char);
-        if !mid.is_null() {
-            let call_void = (**env).CallVoidMethod.unwrap();
-            call_void(
-                env,
-                act,
-                mid,
-                if visible { 1u32 } else { 0u32 },
-                x,
-                y,
-                w,
-                h,
-                corner_radius as f64,
-            );
-        }
-        let del_local = (**env).DeleteLocalRef.unwrap();
-        del_local(env, cls as jni_sys::jobject);
-    }
-
-    pub unsafe fn call_set_status_bar_theme(
-        vm_ptr: *mut c_void,
-        activity_ptr: *mut c_void,
-        light_theme: bool,
-    ) {
-        if vm_ptr.is_null() || activity_ptr.is_null() {
-            return;
-        }
-        let vm = vm_ptr as *mut jni_sys::JavaVM;
-        let mut env_ptr: *mut c_void = std::ptr::null_mut();
-        let attach_fn = (**vm).AttachCurrentThread.unwrap();
-        if attach_fn(vm, &mut env_ptr, std::ptr::null_mut()) != 0 || env_ptr.is_null() {
-            return;
-        }
-        let env = env_ptr as *mut jni_sys::JNIEnv;
-        let act = activity_ptr as jni_sys::jobject;
-        let get_cls = (**env).GetObjectClass.unwrap();
-        let cls = get_cls(env, act);
-        if cls.is_null() {
-            return;
-        }
-        let name = CString::new("setStatusBarDarkIcons").unwrap();
-        let sig = CString::new("(Z)V").unwrap();
-        let get_mid = (**env).GetMethodID.unwrap();
-        let mid = get_mid(env, cls, name.as_ptr() as *const c_char, sig.as_ptr() as *const c_char);
-        if !mid.is_null() {
-            let call_void = (**env).CallVoidMethod.unwrap();
-            call_void(env, act, mid, if light_theme { 1u32 } else { 0u32 });
-        }
-        let del_local = (**env).DeleteLocalRef.unwrap();
-        del_local(env, cls as jni_sys::jobject);
-    }
-
-    pub unsafe fn call_trigger_haptic(
-        vm_ptr: *mut c_void,
-        activity_ptr: *mut c_void,
-        duration_ms: i32,
-    ) {
-        if vm_ptr.is_null() || activity_ptr.is_null() {
-            return;
-        }
-        let vm = vm_ptr as *mut jni_sys::JavaVM;
-        let mut env_ptr: *mut c_void = std::ptr::null_mut();
-        let attach_fn = (**vm).AttachCurrentThread.unwrap();
-        if attach_fn(vm, &mut env_ptr, std::ptr::null_mut()) != 0
-            || env_ptr.is_null()
-        {
-            return;
-        }
-        let env = env_ptr as *mut jni_sys::JNIEnv;
-        let act = activity_ptr as jni_sys::jobject;
-        let get_cls = (**env).GetObjectClass.unwrap();
-        let cls = get_cls(env, act);
-        if cls.is_null() {
-            return;
-        }
-        let name = CString::new("triggerHaptic").unwrap();
-        let sig = CString::new("(I)V").unwrap();
-        let get_mid = (**env).GetMethodID.unwrap();
-        let mid = get_mid(env, cls, name.as_ptr() as *const c_char, sig.as_ptr() as *const c_char);
-        if !mid.is_null() {
-            let call_void = (**env).CallVoidMethod.unwrap();
-            call_void(env, act, mid, duration_ms);
-        }
-        let del_local = (**env).DeleteLocalRef.unwrap();
-        del_local(env, cls as jni_sys::jobject);
+/// Asks for a new frame; may be called from any thread.
+pub fn wake() {
+    #[cfg(target_os = "android")]
+    if let Some(p) = WAKE.get() {
+        let _ = p.send_event(());
     }
 }
 
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub fn android_main(android_app: winit::platform::android::activity::AndroidApp) {
-    use std::sync::atomic::Ordering;
     use std::time::Instant;
 
-    use android_bridge::{
-        call_set_status_bar_theme, call_trigger_haptic, call_update_live_pose, call_update_native_media, LastLivePoseState, LastMediaState, BACK_PRESSED_PENDING,
-        CAN_GO_BACK, WAKE_PROXY,
-    };
     use min_engine::font::FontRegistry;
     use min_engine::font_anbu::register_anbu_weights;
     use min_engine::input::{InputEvent, InteractionEngine};
@@ -277,42 +61,67 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
         turning: bool,
         scale: f32,
         animating: bool,
-        last_media: Option<LastMediaState>,
-        last_live_pose: Option<LastLivePoseState>,
+        /// When Android's camera question was shown.
+        asked: Option<Instant>,
+        focused: bool,
+        awake: bool,
         last_dark_mode: Option<bool>,
     }
 
     impl Runner {
+        /// Starts and stops the camera with the live card, asking for permission the first time.
+        fn camera(&mut self) {
+            let want = self.repp.cam_wanted;
+            if want != self.awake {
+                self.awake = want;
+                // not `set_window_flags`: inside an event that waits for itself forever
+                sys::keep_screen_on(&self.android_app, want);
+            }
+            if !want {
+                self.asked = None;
+                self.repp.live.stop();
+                return;
+            }
+            if self.repp.take_camera_retry() {
+                self.asked = None;
+            }
+            if self.repp.live.running() || self.repp.live.state() == live::CamState::Missing {
+                return;
+            }
+            if sys::camera_allowed(&self.android_app) {
+                self.repp.start_camera();
+                return;
+            }
+            match self.asked {
+                None => {
+                    self.asked = Some(Instant::now());
+                    sys::ask_camera(&self.android_app);
+                }
+                // the question is gone and the answer was no
+                Some(t) if self.focused && t.elapsed().as_secs_f32() > 1.2 => self.repp.camera_refused(),
+                _ => {}
+            }
+        }
+
         fn render(&mut self) -> bool {
             let now = Instant::now();
             let dt = (now - self.last_frame).as_secs_f32().max(0.001);
             self.last_frame = now;
 
-            if BACK_PRESSED_PENDING.swap(false, Ordering::AcqRel) {
-                self.repp.handle_back();
+            if std::mem::take(&mut self.repp.pending_open_settings) {
+                sys::open_settings(&self.android_app);
             }
+            self.camera();
 
             let moving = self.repp.tick(dt, &self.input);
             let cur_dark = self.repp.data.dark_mode;
             if self.last_dark_mode != Some(cur_dark) {
                 self.last_dark_mode = Some(cur_dark);
-                unsafe {
-                    call_set_status_bar_theme(
-                        self.android_app.vm_as_ptr(),
-                        self.android_app.activity_as_ptr(),
-                        !cur_dark,
-                    );
-                }
+                sys::status_bar(&self.android_app, !cur_dark);
             }
 
             if let Some(ms) = self.repp.take_pending_haptic() {
-                unsafe {
-                    call_trigger_haptic(
-                        self.android_app.vm_as_ptr(),
-                        self.android_app.activity_as_ptr(),
-                        ms as i32,
-                    );
-                }
+                sys::vibrate(&self.android_app, ms as i32);
             }
 
             let Some(nw) = self.android_app.native_window() else {
@@ -345,88 +154,6 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
             self.scene.clear();
             self.repp
                 .build_scene(&mut self.scene, log_w as f32, log_h as f32, &self.input);
-            CAN_GO_BACK.store(self.repp.can_go_back(), Ordering::Release);
-
-            // Sync Min SDK NativeMediaSlots -> Col 1 (Video) + Col 3 (Live PoseLandmarker Heavy)
-            let slots = self.scene.compile_media_slots(scale);
-            let vid_slot = slots.iter().find(|s| !s.asset_path.starts_with("live_pose://"));
-            let desired = if let Some(ms) = vid_slot {
-                LastMediaState {
-                    visible: true,
-                    x: ms.bounds.x.round() as i32,
-                    y: ms.bounds.y.round() as i32,
-                    w: ms.bounds.w.round() as i32,
-                    h: ms.bounds.h.round() as i32,
-                    asset: ms.asset_path.clone(),
-                    playing: ms.playing,
-                    speed_q: (ms.speed * 100.0).round() as i32,
-                }
-            } else {
-                LastMediaState {
-                    visible: false,
-                    x: 0,
-                    y: 0,
-                    w: 0,
-                    h: 0,
-                    asset: String::new(),
-                    playing: false,
-                    speed_q: 100,
-                }
-            };
-            if self.last_media.as_ref() != Some(&desired) {
-                let corner_r = vid_slot.map(|s| s.corner_radius).unwrap_or(28.0);
-                unsafe {
-                    call_update_native_media(
-                        self.android_app.vm_as_ptr(),
-                        self.android_app.activity_as_ptr(),
-                        desired.visible,
-                        desired.x,
-                        desired.y,
-                        desired.w,
-                        desired.h,
-                        &desired.asset,
-                        desired.playing,
-                        desired.speed_q as f32 / 100.0,
-                        corner_r,
-                    );
-                }
-                self.last_media = Some(desired);
-            }
-
-            let pose_slot = slots.iter().find(|s| s.asset_path.starts_with("live_pose://"));
-            let desired_pose = if let Some(ps) = pose_slot {
-                LastLivePoseState {
-                    visible: true,
-                    x: ps.bounds.x.round() as i32,
-                    y: ps.bounds.y.round() as i32,
-                    w: ps.bounds.w.round() as i32,
-                    h: ps.bounds.h.round() as i32,
-                }
-            } else {
-                LastLivePoseState {
-                    visible: false,
-                    x: 0,
-                    y: 0,
-                    w: 0,
-                    h: 0,
-                }
-            };
-            if self.last_live_pose.as_ref() != Some(&desired_pose) {
-                let corner_r = pose_slot.map(|s| s.corner_radius).unwrap_or(28.0);
-                unsafe {
-                    call_update_live_pose(
-                        self.android_app.vm_as_ptr(),
-                        self.android_app.activity_as_ptr(),
-                        desired_pose.visible,
-                        desired_pose.x,
-                        desired_pose.y,
-                        desired_pose.w,
-                        desired_pose.h,
-                        corner_r,
-                    );
-                }
-                self.last_live_pose = Some(desired_pose);
-            }
 
             let (items, hits) = self.scene.compile_scaled(render_dpr);
             self.input.update_targets(hits);
@@ -437,6 +164,14 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
             };
             self.renderer
                 .render_rgb(&frame, &self.registry, &mut self.xrgb_buf);
+
+            if let Some(on) = self.repp.take_keyboard() {
+                if on {
+                    self.android_app.show_soft_input(true);
+                } else {
+                    self.android_app.hide_soft_input(false);
+                }
+            }
 
             blit_to_native_window(&nw, &self.xrgb_buf, ren_w, ren_h);
             moving
@@ -493,6 +228,10 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
             event_loop.set_control_flow(ControlFlow::Poll);
         }
 
+        fn suspended(&mut self, _: &ActiveEventLoop) {
+            self.repp.live.stop();
+        }
+
         fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: ()) {
             self.animating = true;
             event_loop.set_control_flow(ControlFlow::Poll);
@@ -502,7 +241,7 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
         }
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-            if self.animating || BACK_PRESSED_PENDING.load(Ordering::Acquire) {
+            if self.animating {
                 if let Some(ref win) = self.window {
                     win.request_redraw();
                 }
@@ -519,6 +258,35 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
         ) {
             match event {
                 WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::Focused(f) => {
+                    self.focused = f;
+                    self.last_dark_mode = None;
+                    self.animating = true;
+                    event_loop.set_control_flow(ControlFlow::Poll);
+                }
+                WindowEvent::KeyboardInput { event, .. } => {
+                    use winit::event::ElementState::{Pressed, Released};
+                    use winit::keyboard::{Key, NamedKey};
+                    match (&event.logical_key, event.state) {
+                        (Key::Named(NamedKey::BrowserBack | NamedKey::GoBack), Released) => {
+                            if self.repp.can_go_back() {
+                                self.repp.handle_back();
+                            } else {
+                                sys::leave(&self.android_app);
+                            }
+                        }
+                        (Key::Named(NamedKey::Backspace), Pressed) => self.repp.type_back(),
+                        (Key::Named(NamedKey::Enter), Pressed) => self.repp.type_done(),
+                        (_, Pressed) => {
+                            if let Some(t) = &event.text {
+                                self.repp.type_text(t);
+                            }
+                        }
+                        _ => {}
+                    }
+                    self.animating = true;
+                    event_loop.set_control_flow(ControlFlow::Poll);
+                }
                 WindowEvent::RedrawRequested => {
                     self.animating = self.render();
                     if self.animating {
@@ -543,26 +311,34 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
                                 let mut redraw = false;
                                 self.repp.handle_action(act, &self.input, &mut redraw);
                             }
+                            self.repp.grab(self.input.captured, y);
                         }
                         TouchPhase::Moved => {
                             let mut just_started_drag = false;
                             if let Some((sx, sy)) = self.touch_start {
                                 if !self.dragging && (x - sx).hypot(y - sy) > 18.0 {
                                     self.dragging = true;
-                                    self.turning = self.repp.viewer_tag.is_some()
-                                        && self.input.captured == self.repp.viewer_tag
+                                    let on = self.input.captured;
+                                    self.turning = on.is_some()
+                                        && self.repp.grabbed().is_none()
+                                        && (on == self.repp.viewer_tag || on == self.repp.pager_tag)
                                         && (x - sx).abs() > (y - sy).abs() * 0.8;
                                     just_started_drag = true;
                                     if self.turning {
-                                        self.repp.turn_viewer(x - sx, y - sy);
+                                        self.repp.drag_card(x - sx, y - sy);
                                     }
                                     let _ = self.input.dispatch(InputEvent::PointerUp { x: -100.0, y: -100.0 });
                                 }
                             }
                             if !just_started_drag {
                                 if let Some((lx, ly)) = self.last_touch {
-                                    if self.turning {
-                                        self.repp.turn_viewer(x - lx, y - ly);
+                                    if self.repp.grabbed().is_some() {
+                                        if self.dragging {
+                                            let dt = (now - self.last_touch_time).as_secs_f32().clamp(0.006, 0.08);
+                                            self.repp.pull(y - ly, y, dt);
+                                        }
+                                    } else if self.turning {
+                                        self.repp.drag_card(x - lx, y - ly);
                                     } else if self.dragging && !self.repp.has_blocking_overlay() {
                                         let dy = y - ly;
                                         let dt = (now - self.last_touch_time).as_secs_f32().clamp(0.006, 0.08);
@@ -583,8 +359,10 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
                             }
                         }
                         TouchPhase::Ended | TouchPhase::Cancelled => {
+                            self.repp.let_go((now - self.last_touch_time).as_secs_f32() > 0.065);
                             if let (true, Some((lx, ly))) = (self.turning, self.last_touch) {
-                                self.repp.turn_viewer(x - lx, y - ly);
+                                self.repp.drag_card(x - lx, y - ly);
+                                self.repp.drag_card_end(self.touch_start.map_or(0.0, |s| x - s.0));
                                 self.turning = false;
                             }
                             if (now - self.last_touch_time).as_secs_f32() > 0.065 {
@@ -632,7 +410,12 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
         android_app: android_app.clone(),
         window: None,
         scene: Scene::new(),
-        input: InteractionEngine::default(),
+        // small controls can be hit a little beside their edge
+        input: {
+            let mut i = InteractionEngine::default();
+            i.touch_slop = 10.0;
+            i
+        },
         registry,
         renderer: SoftRenderer::new(),
         xrgb_buf: Vec::new(),
@@ -644,8 +427,9 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
         turning: false,
         scale: 2.5,
         animating: true,
-        last_media: None,
-        last_live_pose: None,
+        asked: None,
+        focused: true,
+        awake: false,
         last_dark_mode: None,
     };
 
@@ -653,7 +437,7 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
         .with_android_app(android_app)
         .build()
         .expect("Failed to build Android event loop");
-    let _ = WAKE_PROXY.set(event_loop.create_proxy());
+    let _ = WAKE.set(event_loop.create_proxy());
     event_loop.set_control_flow(ControlFlow::Poll);
     let _ = event_loop.run_app(&mut runner);
 }

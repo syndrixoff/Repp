@@ -12,7 +12,7 @@ use min_engine::scene::{GlassMaterial,
 use min_ui_ux::motion;
 use min_ui_ux::widgets::{
     blur_backdrop, countdown_ring, draw_nav_icon, glass_panel, label_weighted, media_thumbnail,
-    toggle, wrapped_text, NavIcon, SyndrixNavAnim,
+    search_bar, section_at, section_index, show_pressed, tab_bar, toggle, wrapped_text, NavIcon, SectionIndexState, SheetState, SyndrixNavAnim, TabBarKind, TabBarState,
 };
 use min_ui_ux::{ScrollViewState, StyleId, StyleTokens, ThemeMode};
 
@@ -142,7 +142,6 @@ pub struct ActiveWorkoutState {
     pub guided_mode: bool,
     pub guided_ex_idx: usize,
     pub guided_set_idx: usize,
-    pub set_type_sheet: Option<(usize, usize)>,
     pub cancel_confirm_open: bool,
     pub minimized: bool,
 }
@@ -222,8 +221,14 @@ pub enum AppAction {
     PickExercise(usize),
     SelectMuscleFilter(usize),
     SelectEquipmentFilter(usize),
-    NextExercisePage,
-    PrevExercisePage,
+    FocusSearch,
+    ClearSearch,
+    ToggleSort,
+    SetSort(bool),
+    /// The index at the side is read by its position, not as a button.
+    Index,
+    Nothing,
+    CloseSheet,
     SetRestTimer(f32),
     ToggleRestTimer,
     FinishWorkout,
@@ -270,13 +275,18 @@ pub enum AppAction {
     CloseCancelConfirm,
     SetDefaultRestSec(u32),
     OpenTipsPopup,
-    CloseTipsPopup,
     ToggleVideoPlay,
     ToggleVideoSpeed,
     ViewerTurn,
     ToggleDetailTab(usize),
     ToggleMuscleFilter,
-    ToggleLivePose,
+    /// 0 = animation card, 1 = live camera card
+    GuidedPage(u8),
+    CameraFlip,
+    CameraVoice,
+    SetVoice(Gender),
+    CameraAllow,
+    ToggleCredits,
     OnboardingNext,
     OnboardingPrev,
     OnboardingComplete,
@@ -309,7 +319,25 @@ pub struct ReppApp {
     pub draft_routine: DraftRoutineState,
     pub muscle_filter_idx: usize,
     pub equipment_filter_idx: usize,
-    pub exercise_page: usize,
+    /// Sections of the library and what they were made for.
+    lib_key: String,
+    pub(crate) lib: Vec<crate::search::Section>,
+    /// Where each section starts, from the top of the page.
+    pub(crate) lib_tops: Vec<f32>,
+    pub(crate) sort_open: bool,
+    pub(crate) index: SectionIndexState,
+    pub index_tag: Option<WidgetTag>,
+    pub(crate) index_rect: Rect,
+    pub(crate) caret: f32,
+    tabs: TabBarState,
+    pressed: (Option<WidgetTag>, String, f32),
+    pub sheet: SheetState,
+    pub(crate) sheet_kind: Option<crate::app::screens::sheets::SheetKind>,
+    pub(crate) sheet_rows: Vec<f32>,
+    pub(crate) sheet_size: (f32, f32, f32),
+    pub(crate) sheet_handle: Option<WidgetTag>,
+    pub(crate) sheet_speed: f32,
+    pub(crate) grab: Option<crate::app::screens::sheets::Grab>,
     pub expanded_workout_idx: Option<usize>,
     pub custom_kcal: u32,
     pub custom_protein: u32,
@@ -319,7 +347,6 @@ pub struct ReppApp {
     pub scroll_velocity: f32,
     pub last_content_h: f32,
     pub last_viewport_h: f32,
-    pub show_tips_popup: bool,
     pub video_playing: bool,
     pub video_speed: f32,
     /// Live 3D view: which exercise, how far it is turned, where in the movement.
@@ -330,9 +357,36 @@ pub struct ReppApp {
     pub viewer_tag: Option<WidgetTag>,
     pub viewer_turn_to: Option<f32>,
     /// Opened part of the exercise page: 0 none, 1 steps, 2 tips.
-    pub detail_tab: usize,
     pub muscles_open: bool,
     pub live_pose_enabled: bool,
+    pub live: crate::live::Live,
+    /// The live card is in view, so the camera should run.
+    pub cam_wanted: bool,
+    /// Counting for the current set, and which set that is.
+    pub cam_set: crate::live::Set,
+    cam_key: (usize, usize, usize),
+    cam_clock: f32,
+    cam_retry: bool,
+    voice: crate::voice::Voice,
+    /// What is typed into the search field; kept when the page is left.
+    pub query: String,
+    pub typing: bool,
+    keyboard: Option<bool>,
+    /// The user changed the number by hand, so the camera count is not used for this set.
+    pub cam_manual: bool,
+    pub cam_back: bool,
+    /// What the coach saw last: exercise, set, resting, rest over.
+    coach: (usize, usize, bool, bool, bool),
+    coach_idle: f32,
+    /// Which card of the set is in view (0 animation, 1 live), and where it is heading.
+    pub guided_page: f32,
+    pub guided_page_to: f32,
+    guided_dragging: bool,
+    pub pager_step: f32,
+    pub pager_tag: Option<WidgetTag>,
+    cam_refused: u32,
+    pub pending_open_settings: bool,
+    pub credits_open: bool,
     pub onboarding_step: usize,
     pub show_onboarding: bool,
     pub show_gender_picker: bool,
@@ -385,7 +439,23 @@ impl ReppApp {
             },
             muscle_filter_idx: 0,
             equipment_filter_idx: 0,
-            exercise_page: 0,
+            lib_key: String::from("-"),
+            lib: Vec::new(),
+            lib_tops: Vec::new(),
+            sort_open: false,
+            index: Default::default(),
+            index_tag: None,
+            index_rect: Rect::new(0.0, 0.0, 1.0, 1.0),
+            caret: 0.0,
+            tabs: TabBarState::new(0),
+            pressed: (None, String::new(), 0.0),
+            sheet: Default::default(),
+            sheet_kind: None,
+            sheet_rows: Vec::new(),
+            sheet_size: (300.0, 300.0, 200.0),
+            sheet_handle: None,
+            sheet_speed: 0.0,
+            grab: None,
             expanded_workout_idx: None,
             custom_kcal: 450,
             custom_protein: 35,
@@ -395,7 +465,6 @@ impl ReppApp {
             scroll_velocity: 0.0,
             last_content_h: 800.0,
             last_viewport_h: 700.0,
-            show_tips_popup: false,
             video_playing: true,
             video_speed: 1.0,
             viewer_id: 0,
@@ -404,9 +473,30 @@ impl ReppApp {
             viewer_clock: 0.0,
             viewer_tag: None,
             viewer_turn_to: None,
-            detail_tab: 0,
             muscles_open: false,
             live_pose_enabled: false,
+            live: Default::default(),
+            cam_wanted: false,
+            cam_set: Default::default(),
+            cam_key: (usize::MAX, 0, 0),
+            cam_clock: 0.0,
+            cam_retry: false,
+            voice: Default::default(),
+            query: String::new(),
+            typing: false,
+            keyboard: None,
+            cam_manual: false,
+            cam_back: false,
+            coach: Default::default(),
+            coach_idle: 0.0,
+            guided_page: 0.0,
+            guided_page_to: 0.0,
+            guided_dragging: false,
+            pager_step: 0.0,
+            pager_tag: None,
+            cam_refused: 0,
+            pending_open_settings: false,
+            credits_open: false,
             onboarding_step: 0,
             show_onboarding,
             show_gender_picker,
@@ -471,6 +561,7 @@ impl ReppApp {
     }
 
     fn push_nav_history(&mut self) {
+        self.set_typing(false);
         if matches!(self.modal, ActiveModal::WorkoutComplete { .. }) {
             return;
         }
@@ -579,6 +670,17 @@ impl ReppApp {
         if self.video_playing {
             self.viewer_clock += dt_sec.clamp(0.0, 0.5) * self.video_speed;
         }
+        if self.active_workout.is_none() {
+            self.guided_page = 0.0;
+            self.guided_page_to = 0.0;
+            self.live_pose_enabled = false;
+        } else if !self.guided_dragging && self.guided_page != self.guided_page_to {
+            let d = self.guided_page_to - self.guided_page;
+            self.guided_page += d * (1.0 - (-14.0 * dt_sec.clamp(0.0, 0.05)).exp());
+            if d.abs() < 0.004 {
+                self.guided_page = self.guided_page_to;
+            }
+        }
         if let Some(to) = self.viewer_turn_to {
             let d = to - self.viewer_yaw;
             self.viewer_yaw += d * (1.0 - (-9.0 * dt).exp());
@@ -587,8 +689,38 @@ impl ReppApp {
                 self.viewer_turn_to = None;
             }
         }
+        self.follow_camera(real);
         let mut moving = true;
         let _ = motion::sync(input.hovered, input.captured, dt, false);
+        self.coach(real);
+        self.tabs.select(match self.tab as usize { 0 => 0, 1 => 1, 2 => 2, _ => 3 });
+        moving |= self.tabs.step(dt, false);
+        moving |= self.step_sheet(dt);
+        if self.typing {
+            self.caret = (self.caret + dt) % 1.06;
+            moving = true;
+        }
+        // pressed at the touch, eased back when it ends
+        match input.captured {
+            Some(t) => {
+                if self.pressed.0 != Some(t) {
+                    self.pressed = (Some(t), self.action_name(t), 1.0);
+                }
+            }
+            None if self.pressed.2 > 0.0 => {
+                self.pressed.2 = if self.pressed.2 > 0.02 { self.pressed.2 * (-11.0 * dt).exp() } else { 0.0 };
+                moving = true;
+            }
+            _ => {}
+        }
+        if self.index_tag.is_some() {
+            let top = self.scroll.offset_y + 40.0;
+            let at = self.lib_tops.iter().rposition(|t| *t <= top).unwrap_or(0);
+            if self.scroll_velocity.abs() > 40.0 || self.grab.is_some() {
+                self.index.wake();
+            }
+            moving |= self.index.step(at, dt, false);
+        }
 
         let mut rest_vis = false;
         if let Some(ref mut w) = self.active_workout {
@@ -690,13 +822,12 @@ impl ReppApp {
     }
 
     pub fn has_blocking_overlay(&self) -> bool {
-        if self.active_tooltip.is_some() || self.show_gender_picker || self.show_onboarding || self.show_tips_popup {
+        if self.active_tooltip.is_some() || self.show_gender_picker || self.show_onboarding || self.sheet.visible() {
             return true;
         }
         if let Some(ref aw) = self.active_workout {
             if !aw.minimized
                 && (aw.rest_overlay_visible
-                    || aw.set_type_sheet.is_some()
                     || aw.cancel_confirm_open)
             {
                 return true;
@@ -719,6 +850,210 @@ impl ReppApp {
     }
 
     #[inline]
+    /// Opens the camera; permission is already there.
+    pub fn start_camera(&mut self) {
+        self.cam_refused = 0;
+        let images = &self.images;
+        self.live.load_models(|p| images.bytes(p));
+        self.live.start(self.cam_back);
+    }
+    pub fn camera_refused(&mut self) {
+        if self.live.state() != crate::live::CamState::Refused {
+            self.cam_refused += 1;
+            self.live.shared.set_state(crate::live::CamState::Refused);
+        }
+    }
+    pub fn take_camera_retry(&mut self) -> bool {
+        std::mem::take(&mut self.cam_retry)
+    }
+    /// Feeds the newest answer of the pose finder to the counter.
+    fn follow_camera(&mut self, dt: f32) {
+        self.cam_clock += dt;
+        if !self.cam_wanted {
+            return;
+        }
+        let Some(aw) = &self.active_workout else { return };
+        let (ei, si) = (aw.guided_ex_idx, aw.guided_set_idx);
+        let Some((id, set, counts)) = aw.exercises.get(ei).and_then(|e| Some((e.exercise_id, e.sets.get(si)?, matches!(e.tracking, TrackingType::BodyweightReps | TrackingType::WeightReps)))) else { return };
+        let target = set.reps;
+        if self.cam_key != (id, ei, si) {
+            self.cam_key = (id, ei, si);
+            self.cam_set = crate::live::Set::new(if counts { crate::exercise_db::rep_signal(id) } else { None });
+        }
+        if let Some(p) = self.live.take_pose() {
+            if let Some(say) = self.cam_set.update(p, target, self.cam_clock) {
+                if matches!(say, crate::live::Say::Count(_) | crate::live::Say::Done) {
+                    self.pending_haptic_ms = Some(18);
+                }
+                if self.data.voice_on {
+                    self.voice.say(&[say.into()], self.data.language, true);
+                }
+            }
+        }
+    }
+
+    fn action_name(&self, t: WidgetTag) -> String {
+        self.tag_actions.iter().find(|a| a.0 == t.0).map(|a| format!("{:?}", a.1)).unwrap_or_default()
+    }
+    /// Shows the touched control pressed, as long as it is still the same one.
+    fn draw_pressed(&self, scene: &mut Scene) {
+        let (Some(t), name, k) = (&self.pressed.0, &self.pressed.1, self.pressed.2) else { return };
+        if k > 0.01 && !name.is_empty() && !matches!(name.as_str(), "Index" | "Nothing" | "CloseSheet") && Some(*t) != self.viewer_tag && Some(*t) != self.pager_tag && self.action_name(*t) == *name {
+            show_pressed(scene, *t, k, theme::palette(self.data.dark_mode).accent);
+        }
+    }
+    /// Sections of the library for the present filters, made anew only when something changed.
+    pub(crate) fn library(&mut self) {
+        let (muscle, equip) = (MUSCLE_FILTERS[self.muscle_filter_idx], EQUIPMENT_FILTERS[self.equipment_filter_idx]);
+        let key = format!("{}|{muscle}|{equip}|{}", self.query.trim(), self.data.library_az);
+        if key == self.lib_key {
+            return;
+        }
+        let list: Vec<&Exercise> = self.exercises.iter().filter(|e| (muscle == "All" || e.primary_muscle.eq_ignore_ascii_case(muscle)) && (equip == "All" || e.equipment.eq_ignore_ascii_case(equip))).collect();
+        self.lib = if !self.query.trim().is_empty() {
+            vec![crate::search::Section { title: String::new(), ids: crate::search::search(&list, &self.query) }]
+        } else if self.data.library_az {
+            crate::search::by_letter(&list)
+        } else {
+            crate::search::by_muscle(&list)
+        };
+        self.lib_key = key;
+    }
+    /// Jumps to the section under the finger.
+    pub(crate) fn index_to(&mut self, y: f32) {
+        let i = section_at(self.index_rect, self.lib_tops.len(), y);
+        if let Some(t) = self.lib_tops.get(i) {
+            let to = if i == 0 { 0.0 } else { (t - 8.0).clamp(0.0, (self.last_content_h - self.last_viewport_h).max(0.0)) };
+            if (to - self.scroll.offset_y).abs() > 1.0 {
+                self.scroll.offset_y = to;
+                self.pending_haptic_ms = Some(4);
+            }
+            self.scroll_velocity = 0.0;
+            self.index.wake();
+        }
+    }
+
+    // ---- the coach's voice
+    /// Follows the workout and says what comes next. Runs every frame and only looks for changes.
+    fn coach(&mut self, dt: f32) {
+        use crate::voice::{speaker, Line};
+        self.coach_idle += dt;
+        let Some(w) = self.active_workout.as_ref().filter(|_| self.data.voice_on) else {
+            if self.coach.4 {
+                self.coach = Default::default();
+                self.coach_idle = 0.0;
+                if !self.data.voice_on {
+                    self.voice.stop();
+                }
+            }
+            // the model stays a moment longer, so that the last words are said
+            if self.coach_idle > 14.0 {
+                self.voice.close();
+                self.coach_idle = 0.0;
+            }
+            return;
+        };
+        let at = if w.guided_mode {
+            Some((w.guided_ex_idx, w.guided_set_idx))
+        } else {
+            w.exercises.iter().enumerate().find_map(|(e, x)| x.sets.iter().position(|s| !s.completed).map(|s| (e, s)))
+        };
+        let resting = w.rest_running && w.rest_overlay_visible;
+        let now = (at.map_or(usize::MAX, |a| a.0), at.map_or(0, |a| a.1), resting, w.rest_waiting_start, true);
+        if now == self.coach {
+            return;
+        }
+        let was = std::mem::replace(&mut self.coach, now);
+        let next = at.and_then(|(e, s)| {
+            let x = w.exercises.get(e)?;
+            let set = x.sets.get(s)?;
+            let (reps, secs) = if matches!(x.tracking, TrackingType::WeightReps | TrackingType::BodyweightReps) { (set.reps, 0) } else { (0, set.duration_sec) };
+            Some(if s == 0 {
+                Line::Next { name: x.exercise_name.clone(), sets: x.sets.len() as u32, reps, secs }
+            } else {
+                Line::SetNext { at: s as u32 + 1, of: x.sets.len() as u32, reps, secs }
+            })
+        });
+        let rest = w.rest_total_sec.round() as u32;
+        let target = at.and_then(|(e, s)| w.exercises.get(e)?.sets.get(s)).map_or(0, |s| s.reps);
+        let guided = w.guided_mode;
+        // what follows this set, to have it ready
+        let after = at.and_then(|(e, s)| {
+            let x = w.exercises.get(e)?;
+            let of = x.sets.len();
+            let (x, s) = if s + 1 < of { (x, s + 1) } else { (w.exercises.get(e + 1)?, 0) };
+            let set = x.sets.get(s)?;
+            let (reps, secs) = if matches!(x.tracking, TrackingType::WeightReps | TrackingType::BodyweightReps) { (set.reps, 0) } else { (0, set.duration_sec) };
+            Some(if s == 0 { Line::Next { name: x.exercise_name.clone(), sets: x.sets.len() as u32, reps, secs } } else { Line::SetNext { at: s as u32 + 1, of: of as u32, reps, secs } })
+        });
+        let lang = self.data.language;
+        let images = &self.images;
+        self.voice.open(speaker(self.data.gender, self.data.voice), || images.share());
+        if resting && !was.2 {
+            let mut l = vec![Line::Rest(rest)];
+            l.extend(next);
+            self.voice.say(&l, lang, was.4 && !self.live_pose_enabled);
+        } else if now.3 && !was.3 {
+            self.voice.say(&[Line::GoOn], lang, true);
+        } else if guided && !resting && !was.2 && !was.3 && (now.0, now.1) != (was.0, was.1) || (guided && !was.4) {
+            if let Some(n) = next {
+                self.voice.say(&[n], lang, true);
+            }
+        } else if was.2 && !resting {
+            self.voice.stop();
+        }
+        if (now.0, now.1) != (was.0, was.1) || !was.4 {
+            let mut l: Vec<Line> = after.into_iter().collect();
+            l.insert(0, Line::Rest(self.data.default_rest_sec.max(15)));
+            l.push(Line::GoOn);
+            if self.live_pose_enabled {
+                l.extend((1..=target.min(30)).map(Line::Count));
+                l.push(Line::SetDone);
+            }
+            self.voice.prepare(&l, lang);
+        }
+    }
+
+    // ---- typing
+    pub fn type_text(&mut self, t: &str) {
+        if self.typing && self.query.chars().count() < 40 {
+            self.query.extend(t.chars().filter(|c| !c.is_control()));
+            self.query_changed();
+        }
+    }
+    pub fn type_back(&mut self) {
+        if self.typing && self.query.pop().is_some() {
+            self.query_changed();
+        }
+    }
+    pub fn type_done(&mut self) {
+        self.set_typing(false);
+    }
+    pub(crate) fn set_typing(&mut self, on: bool) {
+        if self.typing != on {
+            self.typing = on;
+            self.keyboard = Some(on);
+        }
+    }
+    pub(crate) fn query_changed(&mut self) {
+        self.scroll.offset_y = 0.0;
+        self.scroll_velocity = 0.0;
+    }
+    /// Show (true) or hide (false) the phone's keyboard, once.
+    pub fn take_keyboard(&mut self) -> Option<bool> {
+        self.keyboard.take()
+    }
+
+    fn new_camera_set(&mut self) {
+        self.cam_key = (usize::MAX, 0, 0);
+        self.cam_set = Default::default();
+        self.cam_manual = false;
+    }
+    /// What the camera counted, when it should be used for the current set.
+    pub(crate) fn camera_count(&self) -> Option<u32> {
+        (self.live_pose_enabled && !self.cam_manual && self.cam_set.reps() > 0).then(|| self.cam_set.reps())
+    }
+
     pub(crate) fn tr(&self, en: &'static str) -> &'static str {
         i18n::tr(self.data.language, en)
     }
@@ -931,6 +1266,33 @@ impl ReppApp {
         format!("{m:02}:{s:02}")
     }
 
+    /// Settles on the animation (0) or the live camera (1).
+    fn go_to_card(&mut self, to: f32) {
+        if to != self.guided_page_to {
+            self.new_camera_set();
+        }
+        self.guided_page_to = to;
+        self.live_pose_enabled = to > 0.5;
+    }
+    /// A sideways finger movement that began on a card: changes the card during a set,
+    /// turns the figure everywhere else.
+    pub fn drag_card(&mut self, dx: f32, dy: f32) {
+        if self.pager_step > 0.0 {
+            self.guided_dragging = true;
+            self.guided_page = (self.guided_page - dx / self.pager_step).clamp(-0.06, 1.06);
+        } else {
+            self.turn_viewer(dx, dy);
+        }
+    }
+    /// `dx` is the whole way the finger went.
+    pub fn drag_card_end(&mut self, dx: f32) {
+        if !std::mem::take(&mut self.guided_dragging) {
+            return;
+        }
+        let to = if dx < -40.0 { 1.0 } else if dx > 40.0 { 0.0 } else { self.guided_page_to };
+        self.go_to_card(to);
+    }
+
     /// Turns the live figure with the finger.
     pub fn turn_viewer(&mut self, dx: f32, dy: f32) {
         self.viewer_turn_to = None;
@@ -1010,7 +1372,6 @@ impl ReppApp {
                     guided_mode: false,
                     guided_ex_idx: 0,
                     guided_set_idx: 0,
-                    set_type_sheet: None,
                     cancel_confirm_open: false,
                     minimized: false,
                 });
@@ -1209,12 +1570,10 @@ impl ReppApp {
                 self.transition_to_route(PendingRoute::Back);
             }
             AppAction::OpenExercisesLibrary => {
-                self.exercise_page = 0;
                 self.transition_to_route(PendingRoute::Modal(ActiveModal::ExercisesLibrary));
             }
             AppAction::OpenExercisePicker { for_routine } => {
                 self.push_nav_history();
-                self.exercise_page = 0;
                 self.modal = ActiveModal::ExercisePicker { for_routine };
                 self.trigger_view_entrance();
             }
@@ -1266,8 +1625,7 @@ impl ReppApp {
                                     guided_mode: false,
                                     guided_ex_idx: 0,
                                     guided_set_idx: 0,
-                                    set_type_sheet: None,
-                                    cancel_confirm_open: false,
+                                                    cancel_confirm_open: false,
                                     minimized: false,
                                 });
                             }
@@ -1298,24 +1656,29 @@ impl ReppApp {
             AppAction::SelectMuscleFilter(idx) => {
                 self.muscle_filter_idx = idx;
                 self.muscles_open = false;
-                self.exercise_page = 0;
                 self.scroll.offset_y = 0.0;
             }
             AppAction::SelectEquipmentFilter(idx) => {
                 self.equipment_filter_idx = idx;
-                self.exercise_page = 0;
                 self.scroll.offset_y = 0.0;
             }
-            AppAction::NextExercisePage => {
-                self.exercise_page += 1;
-                self.scroll.offset_y = 0.0;
+            AppAction::FocusSearch => self.set_typing(true),
+            AppAction::ClearSearch => {
+                self.query.clear();
+                self.query_changed();
             }
-            AppAction::PrevExercisePage => {
-                if self.exercise_page > 0 {
-                    self.exercise_page -= 1;
-                    self.scroll.offset_y = 0.0;
-                }
+            AppAction::ToggleSort => {
+                self.sort_open = !self.sort_open;
+                self.muscles_open = false;
             }
+            AppAction::SetSort(az) => {
+                self.data.library_az = az;
+                self.sort_open = false;
+                self.index.wake();
+                self.save();
+            }
+            AppAction::Index | AppAction::Nothing => {}
+            AppAction::CloseSheet => self.sheet.close(),
             AppAction::SetRestTimer(secs) => {
                 if let Some(ref mut w) = self.active_workout {
                     w.rest_total_sec = secs;
@@ -1378,6 +1741,7 @@ impl ReppApp {
                 }
             }
             AppAction::RemoveSet(ex_idx, set_idx) => {
+                self.sheet.close();
                 if let Some(ref mut w) = self.active_workout {
                     if let Some(ex) = w.exercises.get_mut(ex_idx) {
                         if set_idx < ex.sets.len() && ex.sets.len() > 1 {
@@ -1443,6 +1807,8 @@ impl ReppApp {
                 }
             }
             AppAction::DecReps(ex_idx, set_idx) => {
+                let counted = self.camera_count();
+                self.cam_manual = self.live_pose_enabled;
                 if let Some(ref mut w) = self.active_workout {
                     if let Some(ex) = w.exercises.get_mut(ex_idx) {
                         let tr = ex.tracking;
@@ -1455,6 +1821,7 @@ impl ReppApp {
                                     s.duration_sec = s.duration_sec.saturating_sub(15).max(15);
                                 }
                                 TrackingType::BodyweightReps | TrackingType::WeightReps => {
+                                    s.reps = counted.unwrap_or(s.reps);
                                     s.reps = s.reps.saturating_sub(1).max(1);
                                 }
                             }
@@ -1463,6 +1830,8 @@ impl ReppApp {
                 }
             }
             AppAction::IncReps(ex_idx, set_idx) => {
+                let counted = self.camera_count();
+                self.cam_manual = self.live_pose_enabled;
                 if let Some(ref mut w) = self.active_workout {
                     if let Some(ex) = w.exercises.get_mut(ex_idx) {
                         let tr = ex.tracking;
@@ -1475,6 +1844,7 @@ impl ReppApp {
                                     s.duration_sec = (s.duration_sec + 15).min(3600);
                                 }
                                 TrackingType::BodyweightReps | TrackingType::WeightReps => {
+                                    s.reps = counted.unwrap_or(s.reps);
                                     s.reps += 1;
                                 }
                             }
@@ -1504,6 +1874,11 @@ impl ReppApp {
             }
             AppAction::FinishWorkout => {
                 self.pending_haptic_ms = Some(55);
+                if self.data.voice_on {
+                    self.voice.say(&[crate::voice::Line::AllDone], self.data.language, true);
+                    self.coach = Default::default();
+                    self.coach_idle = 0.0;
+                }
                 if let Some(w) = self.active_workout.take() {
                     let mut total_vol = 0.0;
                     let mut total_sets = 0u32;
@@ -1766,10 +2141,14 @@ impl ReppApp {
                 self.pending_haptic_ms = Some(28);
                 let def_rest = self.data.default_rest_sec.max(15) as f32;
                 let mut should_finish = false;
+                let counted = self.camera_count();
                 if let Some(ref mut w) = self.active_workout {
                     let ei = w.guided_ex_idx;
                     let si = w.guided_set_idx;
                     if let Some(s) = w.exercises.get_mut(ei).and_then(|e| e.sets.get_mut(si)) {
+                        if let Some(n) = counted {
+                            s.reps = n;
+                        }
                         s.completed = true;
                     }
                     let cur_sets = w.exercises.get(ei).map(|e| e.sets.len()).unwrap_or(0);
@@ -1794,6 +2173,7 @@ impl ReppApp {
                         should_finish = true;
                     }
                 }
+                self.new_camera_set();
                 if should_finish {
                     self.apply_action(AppAction::FinishWorkout);
                 }
@@ -1837,22 +2217,20 @@ impl ReppApp {
                     w.set_elapsed_sec = 0.0;
                 }
             }
-            AppAction::OpenSetTypeSheet(ei, si) => {
-                if let Some(ref mut w) = self.active_workout {
-                    w.set_type_sheet = Some((ei, si));
-                }
-            }
+            AppAction::OpenSetTypeSheet(ei, si) => self.open_sheet(crate::app::screens::sheets::SheetKind::SetType(ei, si)),
             AppAction::SelectSetType(ei, si, st) => {
+                self.sheet.close();
                 if let Some(ref mut w) = self.active_workout {
                     if let Some(s) = w.exercises.get_mut(ei).and_then(|e| e.sets.get_mut(si)) {
                         s.set_type = st;
                     }
-                    w.set_type_sheet = None;
+                    w.cancel_confirm_open = false;
                 }
             }
             AppAction::CloseSetTypeSheet => {
+                self.sheet.close();
                 if let Some(ref mut w) = self.active_workout {
-                    w.set_type_sheet = None;
+                    w.cancel_confirm_open = false;
                 }
             }
             AppAction::OpenCancelConfirm => {
@@ -1866,10 +2244,15 @@ impl ReppApp {
                 }
             }
             AppAction::OpenTipsPopup => {
-                self.show_tips_popup = true;
-            }
-            AppAction::CloseTipsPopup => {
-                self.show_tips_popup = false;
+                use crate::app::screens::sheets::SheetKind;
+                let kind = match (&self.active_workout, &self.modal) {
+                    (Some(w), _) if !w.minimized => w.exercises.get(w.guided_ex_idx).map(|e| SheetKind::Tips(e.exercise_id)),
+                    (_, ActiveModal::ViewRoutine { routine_idx, .. }) => Some(SheetKind::Routine(*routine_idx)),
+                    _ => None,
+                };
+                if let Some(k) = kind {
+                    self.open_sheet(k);
+                }
             }
             AppAction::ViewerTurn => {
                 // quarter turns: front, side, back, side
@@ -1878,18 +2261,54 @@ impl ReppApp {
                 self.pending_haptic_ms = Some(10);
             }
             AppAction::ToggleDetailTab(k) => {
-                self.detail_tab = if self.detail_tab == k { 0 } else { k };
+                if let ActiveModal::ExerciseDetail { exercise_id } = self.modal {
+                    use crate::app::screens::sheets::SheetKind;
+                    self.open_sheet(if k == 1 { SheetKind::Steps(exercise_id) } else { SheetKind::Tips(exercise_id) });
+                }
             }
             AppAction::ToggleMuscleFilter => {
                 self.muscles_open = !self.muscles_open;
+                self.sort_open = false;
             }
             AppAction::ToggleVideoPlay => {
                 self.video_playing = !self.video_playing;
             }
-            AppAction::ToggleLivePose => {
-                self.live_pose_enabled = !self.live_pose_enabled;
+            AppAction::GuidedPage(p) => {
+                self.go_to_card(f32::from(p.min(1)));
                 self.pending_haptic_ms = Some(14);
             }
+            AppAction::CameraFlip => {
+                self.cam_back = !self.cam_back;
+                if self.live.running() {
+                    self.start_camera();
+                }
+                self.pending_haptic_ms = Some(14);
+            }
+            AppAction::CameraVoice => {
+                self.data.voice_on = !self.data.voice_on;
+                self.save();
+                self.pending_haptic_ms = Some(14);
+            }
+            AppAction::SetVoice(g) => {
+                self.data.voice = Some(g);
+                self.save();
+                // hear it at once
+                let images = &self.images;
+                self.voice.open(crate::voice::speaker(self.data.gender, self.data.voice), || images.share());
+                self.voice.say(&[crate::voice::Line::SetDone], self.data.language, true);
+                self.coach_idle = 0.0;
+            }
+            AppAction::CameraAllow => {
+                // Android stops asking after two refusals; then only the phone settings help
+                if self.live.state() == crate::live::CamState::Refused && self.cam_refused >= 2 {
+                    self.pending_open_settings = true;
+                } else {
+                    self.live.shared.set_state(crate::live::CamState::Starting);
+                    self.live.stop();
+                    self.cam_retry = true;
+                }
+            }
+            AppAction::ToggleCredits => self.credits_open = !self.credits_open,
             AppAction::ToggleVideoSpeed => {
                 self.video_speed = if self.video_speed > 0.75 { 0.5 } else { 1.0 };
             }
@@ -1958,7 +2377,6 @@ impl ReppApp {
                 guided_mode: guided && has_ex,
                 guided_ex_idx: 0,
                 guided_set_idx: 0,
-                set_type_sheet: None,
                 cancel_confirm_open: false,
                 minimized: false,
             });
@@ -1992,7 +2410,8 @@ impl ReppApp {
     pub fn can_go_back(&self) -> bool {
         if self.active_tooltip.is_some()
             || self.show_onboarding
-            || self.show_tips_popup
+            || self.sheet.is_open()
+            || self.typing
             || !self.nav_stack.is_empty()
             || !matches!(self.modal, ActiveModal::None)
             || self.is_active_workout_fullscreen()
@@ -2016,18 +2435,19 @@ impl ReppApp {
             self.save();
             return true;
         }
-        if self.show_tips_popup {
-            self.show_tips_popup = false;
+        if self.sheet.is_open() {
+            self.sheet.close();
+            return true;
+        }
+        // the first step back closes the keyboard; what was typed stays
+        if self.typing {
+            self.set_typing(false);
             return true;
         }
         if let Some(ref mut aw) = self.active_workout {
             if !aw.minimized {
                 if aw.cancel_confirm_open {
                     aw.cancel_confirm_open = false;
-                    return true;
-                }
-                if aw.set_type_sheet.is_some() {
-                    aw.set_type_sheet = None;
                     return true;
                 }
                 if aw.rest_overlay_visible {
@@ -2053,6 +2473,11 @@ impl ReppApp {
         self.last_screen_w = w.max(1.0);
         self.last_screen_h = h.max(1.0);
         self.viewer_tag = None;
+        self.cam_wanted = false;
+        self.pager_tag = None;
+        self.pager_step = 0.0;
+        self.index_tag = None;
+        self.sheet_handle = None;
 
         if let Some(tr) = self.theme_reveal {
             let p = (tr.elapsed / tr.duration.max(0.001)).clamp(0.001, 0.999);
@@ -2078,6 +2503,8 @@ impl ReppApp {
                     .softness(0.055),
             );
 
+            self.draw_pressed(scene);
+            theme::squircle_buttons(scene);
             self.data.dark_mode = saved_dark;
             return;
         }
@@ -2085,6 +2512,8 @@ impl ReppApp {
         self.tag_actions.clear();
         self.next_tag = 100;
         self.build_scene_pass(scene, None, w, h, input);
+        self.draw_pressed(scene);
+        theme::squircle_buttons(scene);
     }
 
     fn build_scene_pass(
@@ -2117,7 +2546,7 @@ impl ReppApp {
         let p2 = self.bg_phase * 0.72 + 1.8;
         let orb1_cx = (w - 48.0) + p1.sin() * 24.0;
         let orb1_cy = 34.0 + (p1 * 1.3).cos() * 18.0;
-        let orb1_r = 152.0 + (p1 * 2.0).sin() * 14.0;
+        let orb1_r = 210.0 + (p1 * 2.0).sin() * 14.0;
         scene.insert(
             Some(root),
             Rect::new(orb1_cx - orb1_r, orb1_cy - orb1_r, orb1_r * 2.0, orb1_r * 2.0),
@@ -2130,11 +2559,11 @@ impl ReppApp {
                         vec![
                             min_engine::scene::GradientStop::new(
                                 0.0,
-                                theme::with_alpha(pal.accent, if dark { 24 } else { 18 }),
+                                theme::with_alpha(pal.accent, if dark { 62 } else { 40 }),
                             ),
                             min_engine::scene::GradientStop::new(
                                 0.55,
-                                theme::with_alpha(pal.accent, if dark { 10 } else { 8 }),
+                                theme::with_alpha(pal.accent, if dark { 24 } else { 16 }),
                             ),
                             min_engine::scene::GradientStop::new(1.0, theme::with_alpha(pal.accent, 0)),
                         ],
@@ -2157,7 +2586,7 @@ impl ReppApp {
 
         let orb2_cx = 12.0 + p2.cos() * 22.0;
         let orb2_cy = 240.0 + (p2 * 1.15).sin() * 28.0;
-        let orb2_r = 148.0 + (p2 * 1.7).cos() * 12.0;
+        let orb2_r = 230.0 + (p2 * 1.7).cos() * 12.0;
         scene.insert(
             Some(root),
             Rect::new(orb2_cx - orb2_r, orb2_cy - orb2_r, orb2_r * 2.0, orb2_r * 2.0),
@@ -2170,11 +2599,11 @@ impl ReppApp {
                         vec![
                             min_engine::scene::GradientStop::new(
                                 0.0,
-                                theme::with_alpha(pal.telemetry, if dark { 20 } else { 14 }),
+                                theme::with_alpha(pal.telemetry, if dark { 66 } else { 38 }),
                             ),
                             min_engine::scene::GradientStop::new(
                                 0.58,
-                                theme::with_alpha(pal.telemetry, if dark { 8 } else { 5 }),
+                                theme::with_alpha(pal.telemetry, if dark { 26 } else { 14 }),
                             ),
                             min_engine::scene::GradientStop::new(1.0, theme::with_alpha(pal.telemetry, 0)),
                         ],
@@ -2186,7 +2615,7 @@ impl ReppApp {
 
         let orb3_cx = w * 0.78 + (p1 * 0.85).cos() * 20.0;
         let orb3_cy = h * 0.76 + (p2 * 0.9).sin() * 24.0;
-        let orb3_r = 136.0 + (p1 * 1.4).sin() * 10.0;
+        let orb3_r = 240.0 + (p1 * 1.4).sin() * 10.0;
         scene.insert(
             Some(root),
             Rect::new(orb3_cx - orb3_r, orb3_cy - orb3_r, orb3_r * 2.0, orb3_r * 2.0),
@@ -2199,9 +2628,9 @@ impl ReppApp {
                         vec![
                             min_engine::scene::GradientStop::new(
                                 0.0,
-                                theme::with_alpha(pal.positive, if dark { 14 } else { 10 }),
+                                theme::with_alpha(Color::rgb(99, 102, 241), if dark { 70 } else { 36 }),
                             ),
-                            min_engine::scene::GradientStop::new(1.0, theme::with_alpha(pal.positive, 0)),
+                            min_engine::scene::GradientStop::new(1.0, theme::with_alpha(Color::rgb(99, 102, 241), 0)),
                         ],
                     ),
                 ),
@@ -2457,104 +2886,39 @@ impl ReppApp {
                 );
             }
 
-            // Bottom Navigation Bar with prominent central '+' FAB (Home, History, +, Nutrition, Profile)
-            let nav_rect = Rect::new(12.0, h - nav_margin_bottom - nav_h, w - 24.0, nav_h);
-            let mut nav_glass = min_engine::scene::GlassMaterial::frosted()
-                .blur(20.0)
-                .clarity(0.15)
-                .edge_glow(0.35);
-            nav_glass.tint = pal.glass_fill;
-            nav_glass.tint_opacity = if dark { 0.88 } else { 0.92 };
-            let nav_bar = glass_panel(
-                scene,
-                Some(root),
-                nav_rect,
-                26.0,
-                nav_glass,
-                Some(pal.border_strong),
-            );
-            // Intercept taps on navbar chrome so scrolled cards underneath cannot be clicked through
-            scene.set_interactive(nav_bar, WidgetTag(999_991), false);
-            let slot_w = nav_rect.w / 5.0;
-            let nav_items: &[(usize, usize, NavIcon, &str)] = &[
-                (0, 0, NavIcon::Home, "Home"),
-                (1, 1, NavIcon::Chart, "History"),
-                (3, 2, NavIcon::Nutrition, "Nutrition"),
-                (4, 4, NavIcon::Profile, "Profile"),
-            ];
-            for &(slot_idx, tab_idx, icon, lbl) in nav_items {
-                let active = (self.tab as usize) == tab_idx;
-                let ttag = self.alloc_tag(AppAction::SelectTab(tab_idx));
-                let sx = slot_idx as f32 * slot_w;
-                let item_id = scene.insert(
-                    Some(nav_bar),
-                    Rect::new(sx + 4.0, 4.0, slot_w - 8.0, nav_h - 8.0),
-                    Primitive::Rect {
-                        fill: if active {
-                            theme::with_alpha(pal.accent, if dark { 24 } else { 32 })
-                        } else {
-                            Color::TRANSPARENT
-                        },
-                        radius: 18.0,
-                        border_color: None,
-                        border_width: 0.0,
-                    },
-                );
-                scene.set_interactive(item_id, ttag, true);
-                let fg = if active { pal.accent } else { pal.text_muted };
-                draw_nav_icon(
-                    scene,
-                    Some(item_id),
-                    Rect::new((slot_w - 8.0 - 20.0) * 0.5, 6.0, 20.0, 20.0),
-                    icon,
-                    fg,
-                    if active { 2.1 } else { 1.7 },
-                );
-                let t_lbl = self.tr(lbl);
-                label_weighted(
-                    scene,
-                    Some(item_id),
-                    Rect::new(0.0, 28.0, slot_w - 8.0, 16.0),
-                    t_lbl,
-                    if active { 2 } else { 1 },
-                    if self.data.language == Language::Tamil { 9.0 } else { 10.0 },
-                    fg,
-                    TextAlign::Center,
-                    VerticalAlign::Center,
-                );
-                if active {
-                    let bar_w = (slot_w - 30.0).max(20.0);
-                    scene.insert(
-                        Some(item_id),
-                        Rect::new((slot_w - 8.0 - bar_w) * 0.5, nav_h - 11.5, bar_w, 2.5),
-                        Primitive::Rect {
-                            fill: pal.accent,
-                            radius: 1.5,
-                            border_color: None,
-                            border_width: 0.0,
-                        },
-                    );
-                }
+            // Bottom bar of Min: the open tab is a filled pill with its name; the plus stands beside it
+            let nav_rect = Rect::new(12.0, h - nav_margin_bottom - nav_h, w - 24.0 - nav_h - 10.0, nav_h);
+            let nav_items = [NavIcon::Home, NavIcon::Chart, NavIcon::Nutrition, NavIcon::Profile];
+            let names = ["Home", "History", "Nutrition", "Profile"].map(|n| self.tr(n));
+            let items: Vec<(NavIcon, &str)> = nav_items.into_iter().zip(names).collect();
+            let base = self.alloc_tag(AppAction::SelectTab(0));
+            for t in [1, 2, 4] {
+                self.alloc_tag(AppAction::SelectTab(t));
             }
+            let mut glass = tokens.clone();
+            glass.elevated_material = min_engine::scene::SurfaceMaterial::LiquidGlass(theme::glass_spec(dark).blur(18.0).clarity(0.4).tint_opacity(if dark { 0.66 } else { 0.72 }));
+            glass.border = pal.border_strong;
+            let nav_bar = tab_bar(scene, Some(root), nav_rect, TabBarKind::ExpandPill, &items, &self.tabs, &glass, base.0, input);
+            // a tap between the tabs does not reach the cards below
+            scene.set_interactive(nav_bar, WidgetTag(999_991), false);
             // Prominent central circular '+' button
-            let fab_sz = 54.0;
-            let fab_x = nav_rect.x + (nav_rect.w - fab_sz) * 0.5;
-            let fab_y = nav_rect.y - 10.0;
+            let fab_sz = nav_h;
+            let fab_x = w - 12.0 - fab_sz;
+            let fab_y = nav_rect.y;
             let add_tag = self.alloc_tag(AppAction::OpenCreateRoutine);
             let fab_glow = scene.insert(
                 Some(root),
-                Rect::new(fab_x - 4.0, fab_y - 4.0, fab_sz + 8.0, fab_sz + 8.0),
-                Primitive::Circle {
-                    cx: (fab_sz + 8.0) * 0.5,
-                    cy: (fab_sz + 8.0) * 0.5,
-                    radius: (fab_sz + 8.0) * 0.5,
-                    fill: theme::with_alpha(REPP_YELLOW, 52),
-                    stroke: None,
+                Rect::new(fab_x, fab_y, fab_sz, fab_sz),
+                Primitive::Rect {
+                    fill: Color::TRANSPARENT,
+                    radius: theme::button_radius(fab_sz, fab_sz),
+                    border_color: None,
+                    border_width: 0.0,
                 },
             );
             let fab_btn = scene.insert(
                 Some(fab_glow),
-                Rect::new(4.0, 4.0, fab_sz, fab_sz),
+                Rect::new(0.0, 0.0, fab_sz, fab_sz),
                 Primitive::Circle {
                     cx: fab_sz * 0.5,
                     cy: fab_sz * 0.5,
@@ -2584,9 +2948,6 @@ impl ReppApp {
                     .unwrap_or(false);
             if show_rest {
                 self.build_rest_timer_overlay(scene, root, w, h, &tokens, input);
-            }
-            if let Some((ei, si)) = self.active_workout.as_ref().and_then(|aw| aw.set_type_sheet) {
-                self.build_set_type_bottom_sheet(scene, root, w, h, ei, si, &tokens, input);
             }
             if self
                 .active_workout
@@ -2659,8 +3020,8 @@ impl ReppApp {
             }
         }
 
-        if self.show_tips_popup {
-            self.build_tips_popup_overlay(scene, root, w, h, &tokens, input);
+        if self.sheet.visible() {
+            self.build_sheet(scene, root, w, h, &tokens, input);
         }
 
         if self.show_onboarding && !self.show_gender_picker {

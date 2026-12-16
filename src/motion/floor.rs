@@ -79,7 +79,7 @@ pub fn crunch(r: &mut Rig, o: &O, a: f32, t: f32) {
         _ => r.lie,
     };
     let dec = if o.k == 2 { -16.0 } else { 0.0 };
-    let up = if full { ease(a) } else { 0.0 };
+    let up = if full { a } else { 0.0 };
     let curl = if full { (a * PI).sin() * 26.0 + 22.0 * a } else { 52.0 * a };
     let twist = match o.k {
         4 => (if t < 0.5 { 1.0 } else { -1.0 }) * 34.0 * a * if o.side == 3 { 1.0 } else { 1.0 },
@@ -1224,7 +1224,7 @@ pub fn jump(r: &mut Rig, o: &O, _a: f32, t: f32) {
                 }
             }
             for x in LR {
-                let sw = mix(-44.0 * load_ + 8.0, 140.0, ease((t - 0.24) / 0.16)) * (1.0 - ease((t - 0.44) / 0.18)) + (34.0 * land + 8.0) * ease((t - 0.44) / 0.18);
+                let sw = mix(-40.0 * load_ + 8.0, 112.0, ease((t - 0.20) / 0.22)) * (1.0 - ease((t - 0.44) / 0.18)) + (34.0 * land + 8.0) * ease((t - 0.44) / 0.18);
                 r.arm(M3::ID, x, sw.abs(), if sw < 0.0 { -82.0 } else { 82.0 }, 22.0, v3(0.0, -1.0, 0.2), Hand::Sup(0.0));
                 r.close(x, 0.034);
             }
@@ -1766,11 +1766,14 @@ pub fn pose(r: &mut Rig, s: S, o: &O, a: f32, t: f32) {
         }
         Butterfly | Frog | Garland | DeepSquat | Hero => {
             if s == Frog {
-                r.body(90.0, 0.0, 0.0, 0.0, -10.0);
-                r.hips_at(v3(0.0, 0.0, mix(0.42, 0.26, a)));
+                let hz = mix(0.42, 0.28, a);
+                // shoulders at least an upper arm above the floor
+                let rise = ((r.uarm + 0.06 - hz) / r.torso).clamp(-0.2, 0.5).asin().to_degrees();
+                r.body(90.0 - rise, 0.0, 0.0, 0.0, -10.0);
+                r.hips_at(v3(0.0, 0.0, hz));
                 for x in LR {
                     let h = r.hip(x);
-                    let w = v3(sg(x) * mix(0.30, 0.46, a), h.y + 0.30, 0.07);
+                    let w = v3(sg(x) * mix(0.30, 0.46, a), h.y + 0.30, 0.10);
                     r.leg_ik(x, w, v3(sg(x), -0.5, -0.6), Some(M3::rot(V3::Z, sg(x) * 70.0) * M3::rot(V3::X, 80.0)));
                 }
                 r.forearms(0.18, 0.0);
@@ -2092,7 +2095,7 @@ pub fn pose(r: &mut Rig, s: S, o: &O, a: f32, t: f32) {
                 KneeChest => {
                     for y in LR {
                         if y == x || o.side == 0 {
-                            r.leg_fk(y, mix(60.0, 122.0, a), 2.0, 0.0, 118.0, 10.0);
+                            r.leg_fk(y, mix(74.0, 122.0, a), 2.0, 0.0, mix(96.0, 120.0, a), 10.0);
                         }
                         let p = r.knee(if o.side == 0 { y } else { x }) + v3(sg(y) * 0.04, -0.06, 0.04);
                         r.reach(y, p, v3(sg(y), 0.3, 0.0), Hand::Sup(0.0), 0.0, 6.0, 0.0);
@@ -2132,7 +2135,7 @@ pub fn pose(r: &mut Rig, s: S, o: &O, a: f32, t: f32) {
                     r.leg_fk(y, 84.0, 0.0, 0.0, 88.0, 0.0);
                 }
                 let q = r.shoulder(R);
-                r.reach(R, v3(q.x - (r.uarm + r.farm) * 0.96, q.y, 0.05), DN, Hand::Sup(0.0), 0.0, 6.0, 0.0);
+                r.reach(R, v3(q.x - (r.uarm + r.farm) * 0.97, q.y, 0.05), V3::Z, Hand::Sup(0.0), 0.0, 6.0, 0.0);
                 let u = r.shoulder(L);
                 let an = mix(0.0, 168.0, a).to_radians();
                 let w = u + v3(-an.cos(), 0.0, an.sin()) * ((r.uarm + r.farm) * 0.96);
@@ -2330,6 +2333,10 @@ pub fn pose(r: &mut Rig, s: S, o: &O, a: f32, t: f32) {
             r.shift_by(v3(0.0, -0.06 * a, if bent { -0.10 } else { 0.0 }));
             let _ = h;
             r.plant_r(x, v3(sg(x) * 0.11, y - 0.02, 0.0), M3::ID, FW);
+            if bent {
+                let b = r.toe(f).y;
+                r.plant(f, 0.11, -b, 0.0, 4.0, 0.0);
+            }
             for q in LR {
                 let s = r.shoulder(q);
                 r.palm(q, v3(s.x, s.y - l * 0.92, s.z - 0.04), V3::Z, BK, v3(sg(q) * 0.4, 0.3, -1.0));
@@ -2413,7 +2420,7 @@ pub fn pose(r: &mut Rig, s: S, o: &O, a: f32, t: f32) {
         Fish | Wheel => {
             if s == Wheel {
                 r.body(-96.0, -56.0, 0.0, 0.0, -40.0);
-                r.hips_at(v3(0.0, 0.0, 0.66 * r.s()));
+                r.hips_at(v3(0.0, 0.0, 0.76 * r.s()));
                 let h = r.hips();
                 for y in LR {
                     r.plant(y, 0.16, -h.y + 0.46, 0.0, 6.0, 0.0);
@@ -2421,10 +2428,18 @@ pub fn pose(r: &mut Rig, s: S, o: &O, a: f32, t: f32) {
                     r.palm(y, v3(q.x * 1.1, q.y + 0.26, 0.0), FW, V3::Z, v3(sg(y) * 0.3, 0.4, 0.8));
                 }
             } else {
-                r.body(-84.0, -40.0 * a, 0.0, 0.0, -44.0 * a);
-                r.hips_at(v3(0.0, 0.0, r.back));
+                // the chest rises until the crown of the head just rests on the floor
+                let mut tip = -86.0;
+                for i in 0..20 {
+                    tip = -86.0 + 2.0 * i as f32;
+                    r.body(tip, -36.0 * a, 0.0, 0.0, -46.0 * a);
+                    r.hips_at(v3(0.0, 0.0, r.back));
+                    if r.crown().z.min(r.head().z - 0.09) > 0.0 {
+                        break;
+                    }
+                }
                 for y in LR {
-                    r.leg_fk(y, 6.0, 1.0, 0.0, 3.0, 30.0);
+                    r.leg_fk(y, 90.0 + tip - 1.0, 1.0, 0.0, 3.0, 30.0);
                     let q = r.shoulder(y);
                     r.reach(y, v3(sg(y) * 0.20, q.y - 0.46, 0.05), v3(sg(y), 0.2, 0.0), Hand::Sup(-88.0), 0.0, 0.0, 0.0);
                 }
@@ -2605,8 +2620,15 @@ pub fn pose(r: &mut Rig, s: S, o: &O, a: f32, t: f32) {
                     }
                 }
                 RollIt => {
-                    r.side_lying(R);
-                    r.shift_by(v3(0.0, m, 0.10));
+                    let side = M3(V3::Z, V3::X, V3::Y);
+                    let hz = r.hip_w + 0.095 + 0.10;
+                    let rise = ((r.uarm + 0.07 + r.sh_w - hz) / r.torso).clamp(0.0, 0.8).asin().to_degrees();
+                    r.body_m(M3::rot(V3::X, rise) * side, 0.0, 0.0, 0.0, 0.0);
+                    r.neck(0.0, 0.0, 0.0);
+                    r.hips_at(v3(0.0, m, hz));
+                    let h = r.hip(R);
+                    let reach = r.leg_at(6.0) * 0.99;
+                    r.leg_ik(R, v3(h.x, h.y - (reach * reach - (h.z - 0.11).powi(2)).max(0.0).sqrt(), 0.11), v3(-1.0, 0.0, 0.0), None);
                     r.leg_ik(L, r.hips() + v3(-0.36, -0.36, 0.10 - r.hips().z), v3(-0.6, -0.3, 1.0), None);
                     let q = r.shoulder(R);
                     r.reach(R, v3(q.x - r.farm, q.y, 0.05), DN, Hand::Sup(-60.0), 0.0, 0.0, 0.0);

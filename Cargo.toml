@@ -17,10 +17,12 @@ min-font-anbu = { path = "E:/repos/Min/engine/text/min-font-anbu", features = ["
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 zune-jpeg = "0.4"
+tract-onnx = { version = "0.23", default-features = false }
+tract-linalg = { version = "0.23", features = ["multithread-mm"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30", features = ["android-native-activity"] }
-ndk = "0.9"
+ndk = { version = "0.9", features = ["audio", "api-level-26"] }
 ndk-sys = "0.6"
 jni-sys = "0.3"
 
@@ -36,3 +38,7 @@ strip = "symbols"
 # jni 0.22.4 with one fix so the app also runs on x86 emulators (see exception_check)
 [patch.crates-io]
 jni = { path = "vendor/jni" }
+
+# the pose engine is large: compile its parts side by side
+[profile.release.package."*"]
+codegen-units = 16

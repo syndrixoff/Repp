@@ -12,6 +12,12 @@ pub const ROPE: [u8; 3] = [60, 62, 68];
 pub const MAT: [u8; 3] = [46, 52, 64];
 pub const BALL: [u8; 3] = [92, 112, 140];
 
+/// Slope of the pad of the decline bench model and its height under the hips.
+const DECLINE: f32 = 14.1;
+const DECLINE_TOP: f32 = 0.536;
+/// Height of the seat of the adjustable bench model.
+const INCLINE_SEAT: f32 = 0.47;
+
 impl Rig<'_> {
     /// Barbell through `c` along `dir`; `plate` is the plate radius (0 = empty).
     pub fn barbell(&mut self, c: V3, dir: V3, len: f32, plate: f32) {
@@ -19,10 +25,13 @@ impl Rig<'_> {
         let h = len * 0.5;
         let in_ = h - 0.42f32.min(len * 0.19);
         let p = &mut self.prop;
-        p.tube(&[(c - d * in_, 0.014), (c + d * in_, 0.014)], 10, STEEL);
+        let up = hang(d, -V3::Z);
+        if (1.2..1.3).contains(&len) {
+            self.gear.push(("ez_bar", Xf::new(M3(d * (len / 1.22), up.1, up.2), c)));
+        } else {
+            self.gear.push(("bar", Xf::new(M3(d * len, up.1, up.2), c)));
+        }
         for s in [-1.0, 1.0] {
-            p.tube(&[(c + d * (s * in_), 0.034), (c + d * (s * (in_ + 0.018)), 0.034)], 14, STEEL);
-            p.tube(&[(c + d * (s * (in_ + 0.018)), 0.025), (c + d * (s * h), 0.025)], 12, STEEL);
             if plate > 0.0 {
                 let a = in_ + 0.02;
                 p.tube(&[(c + d * (s * a), plate - 0.008), (c + d * (s * (a + 0.006)), plate), (c + d * (s * (a + 0.034)), plate), (c + d * (s * (a + 0.040)), plate - 0.008)], 28, IRON);
@@ -90,6 +99,27 @@ impl Rig<'_> {
             return;
         }
         let m = M3::rot(V3::X, deg);
+        if deg > 0.0 {
+            let name = match deg {
+                d if d < 33.0 => ("inc25", 25.0),
+                d if d < 50.0 => ("inc42", 42.0),
+                d if d < 66.0 => ("inc58", 58.0),
+                _ => ("inc75", 75.0),
+            };
+            // the crease of the pads, where the plane under the thighs meets the plane behind the back
+            let (n, d) = (m * V3::Z, m * V3::Y);
+            let seat = (hip.z - t).max(0.15);
+            let k = (seat - (hip - n * t).z) / d.z;
+            let crease = hip - n * t + d * k;
+            let lean = M3::rot(V3::X, (deg - name.1) * 0.5);
+            self.gear.push((name.0, Xf::new(lean * M3(V3::X, V3::Y, V3::Z * (seat / INCLINE_SEAT)), v3(hip.x, crease.y, 0.0))));
+            return;
+        }
+        if deg > -32.0 {
+            let top = hip + m * v3(0.0, 0.0, -t);
+            self.gear.push(("decline", Xf::new(M3::rot(V3::X, deg + DECLINE) * M3(V3::X, V3::Y, v3(0.0, 0.0, top.z / DECLINE_TOP)), v3(top.x, top.y, 0.0))));
+            return;
+        }
         let c = hip + m * v3(0.0, 0.36, -t);
         self.pad(c, m, v3(0.145, 0.44, 0.032));
         if deg > 0.0 {
@@ -109,7 +139,7 @@ impl Rig<'_> {
     }
     /// Box or step with its top at `z`.
     pub fn step_box(&mut self, c: V3, half: V3) {
-        self.prop.cuboid(Xf::new(M3::ID, c), half, 0.012, WOOD);
+        self.gear.push(("plyo", Xf::new(M3(V3::X * (half.x * 2.0), V3::Y * (half.y * 2.0), V3::Z * (half.z * 2.0)), c)));
     }
     /// Stool under a seated figure.
     pub fn stool(&mut self, z: f32) {
@@ -137,11 +167,7 @@ impl Rig<'_> {
         }
     }
     pub fn stack(&mut self, y: f32) {
-        self.prop.cuboid(Xf::new(M3::ID, v3(0.0, y, 0.45)), v3(0.17, 0.09, 0.40), 0.01, IRON);
-        self.prop.cuboid(Xf::new(M3::ID, v3(0.0, y, 1.50)), v3(0.22, 0.11, 0.03), 0.01, FRAME);
-        for s in [-1.0, 1.0] {
-            self.prop.rod(v3(s * 0.2, y, 0.0), v3(s * 0.2, y, 1.5), 0.02, FRAME);
-        }
+        self.gear.push(("tower", Xf::new(M3::ID, v3(0.0, y, 0.0))));
     }
     /// Lever from a pivot to a hand or pad, the moving arm of plate and stack machines.
     pub fn lever(&mut self, pivot: V3, to: V3) {
@@ -172,10 +198,12 @@ impl Rig<'_> {
         self.prop.tube(&[(to - side * 0.014, 0.045), (to + side * 0.014, 0.045)], 18, IRON);
         let out = v3(to.x - from.x, to.y - from.y, 0.0);
         let out = if out.len() < 0.30 { -V3::Y } else { out.unit() };
-        let c = to + out * 0.09;
-        self.prop.cuboid(Xf::new(M3::frame(V3::Z, side), v3(c.x, c.y, 1.12)), v3(0.045, 0.045, 1.12), 0.01, FRAME);
+        let c = to + out * 0.07;
         self.prop.rod(to, c, 0.018, STEEL);
-        self.prop.cuboid(Xf::new(M3::frame(V3::Z, side), v3(c.x + out.x * 0.16, c.y + out.y * 0.16, 0.42)), v3(0.13, 0.09, 0.42), 0.01, IRON);
+        // a steel post with the weight stack behind it
+        self.prop.rod(v3(c.x, c.y, 0.0), v3(c.x, c.y, 2.3), 0.03, STEEL);
+        let b = c + out * 0.17;
+        self.gear.push(("tower", Xf::new(M3(V3::Z.cross(out) * -1.0, out, V3::Z), v3(b.x, b.y, 0.0))));
     }
     /// Stretchy band; thinner the longer it gets.
     pub fn band(&mut self, pts: &[V3]) {
@@ -211,22 +239,16 @@ impl Rig<'_> {
     }
     /// Overhead bar with two uprights.
     pub fn high_bar(&mut self, c: V3, half: f32) {
+        // the hands hold a straight bar; the rack stands behind it
         self.prop.rod(c - V3::X * half, c + V3::X * half, 0.0155, STEEL);
-        for s in [-1.0, 1.0] {
-            let x = c + V3::X * (s * half);
-            self.prop.cuboid(Xf::new(M3::ID, v3(x.x, x.y, (x.z + 0.08) * 0.5)), v3(0.032, 0.032, (x.z + 0.08) * 0.5), 0.008, FRAME);
-            self.prop.cuboid(Xf::new(M3::ID, v3(x.x, x.y, 0.03)), v3(0.035, 0.45, 0.03), 0.008, FRAME);
-        }
+        self.gear.push(("pull_rack", Xf::new(M3(V3::X * (half * 2.06), V3::Y, V3::Z * (c.z + 0.03)), c + v3(0.0, 0.03, 0.03))));
     }
     /// Two parallel bars along y at height `z`, `half` apart from the midline.
     pub fn parallel_bars(&mut self, y: f32, z: f32, half: f32) {
+        self.gear.push(("dips", Xf::new(M3(V3::X * half, V3::Y, V3::Z * z), v3(0.0, y, 0.0))));
         for s in [-1.0, 1.0] {
             let x = s * half;
             self.prop.rod(v3(x, y - 0.32, z), v3(x, y + 0.32, z), 0.0175, STEEL);
-            for e in [-0.27, 0.27] {
-                self.prop.rod(v3(x + s * 0.03, y + e, 0.0), v3(x, y + e, z), 0.024, FRAME);
-            }
-            self.prop.rod(v3(x + s * 0.03, y - 0.45, 0.025), v3(x + s * 0.03, y + 0.45, 0.025), 0.025, FRAME);
         }
     }
     pub fn mat(&mut self, y0: f32, y1: f32) {

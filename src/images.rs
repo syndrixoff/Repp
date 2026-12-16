@@ -9,6 +9,8 @@ pub type RgbaImage = (u32, u32, Arc<[u8]>);
 
 pub trait AssetLoader {
     fn load_bytes(&self, rel_path: &str) -> Option<Vec<u8>>;
+    /// The same files for another thread.
+    fn share(&self) -> crate::voice::Load;
 }
 
 pub struct FsAssetLoader {
@@ -18,6 +20,10 @@ pub struct FsAssetLoader {
 impl AssetLoader for FsAssetLoader {
     fn load_bytes(&self, rel_path: &str) -> Option<Vec<u8>> {
         std::fs::read(self.root.join(rel_path)).ok()
+    }
+    fn share(&self) -> crate::voice::Load {
+        let l = FsAssetLoader { root: self.root.clone() };
+        Arc::new(move |p| l.load_bytes(p))
     }
 }
 
@@ -34,6 +40,10 @@ impl AssetLoader for AndroidAssetLoader {
         let mut asset = self.app.asset_manager().open(&cpath)?;
         asset.buffer().ok().map(|b| b.to_vec())
     }
+    fn share(&self) -> crate::voice::Load {
+        let l = AndroidAssetLoader { app: self.app.clone() };
+        Arc::new(move |p| l.load_bytes(p))
+    }
 }
 
 pub struct ImageCache {
@@ -49,6 +59,15 @@ impl ImageCache {
             loader,
             atlas_cache: HashMap::with_capacity(48),
         }
+    }
+
+    pub fn share(&self) -> crate::voice::Load {
+        self.loader.share()
+    }
+
+    /// Any file that ships with the app.
+    pub fn bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.loader.load_bytes(path)
     }
 
     pub fn get_muscle_atlas(&mut self, gender: Gender, key: &str) -> Option<RgbaImage> {
