@@ -1,0 +1,23 @@
+# Rust build output
+target/
+
+# Android build output and machine-specific files
+android/build/
+android/app/build/
+android/.gradle/
+android/local.properties
+android/app/src/main/jniLibs/
+*.apk
+*.aab
+
+# Media and screenshots are kept out of the repository
+preview_screens/
+old_media/
+media/
+*.mp4
+*.mov
+
+# Archives and editor/OS junk
+*.zip
+.DS_Store
+Thumbs.db

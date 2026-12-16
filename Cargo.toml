@@ -1,0 +1,38 @@
+[package]
+name = "repp-min"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "preview"
+path = "src/bin/preview.rs"
+
+[dependencies]
+min-engine = { path = "E:/repos/Min/packages/min-engine", default-features = false, features = ["figure3d"] }
+min-ui-ux = { path = "E:/repos/Min/packages/min-ui-ux", default-features = false }
+min-font-anbu = { path = "E:/repos/Min/engine/text/min-font-anbu", features = ["text"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+zune-jpeg = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", features = ["android-native-activity"] }
+ndk = "0.9"
+ndk-sys = "0.6"
+jni-sys = "0.3"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+png = "0.17"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# jni 0.22.4 with one fix so the app also runs on x86 emulators (see exception_check)
+[patch.crates-io]
+jni = { path = "vendor/jni" }
