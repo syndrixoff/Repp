@@ -1498,7 +1498,10 @@ fn stretch(n: &str, id: usize, o: &O) -> Option<Spec> {
     if has("hero") {
         return p(S::Hero, 0, 0, 50.0, "rectus_femoris vastus_lateralis vastus_medialis tibialis");
     }
-    if any(&["cow face", "bretzel"]) {
+    if has("cow face") {
+        return p(S::CowFace, 0, 0, 60.0, "glute_max glute_med");
+    }
+    if any(&["bretzel"]) {
         return p(S::Figure4, 0, 1, 60.0, "glute_max glute_med");
     }
     if any(&["puppy", "prayer", "bench lat", "lat stretch", "butchers"]) {
@@ -1607,6 +1610,9 @@ fn stretch(n: &str, id: usize, o: &O) -> Option<Spec> {
     }
     if any(&["biceps stretch", "arm and neck stretch"]) {
         return p(S::Biceps, 0, sd, 25.0, "biceps pec_mid");
+    }
+    if has("kneeling wrist") {
+        return p(S::KneelWrist, 0, 0, 50.0, "forearm_flexors forearm_extensors");
     }
     if any(&["wrist stretch"]) {
         return p(S::WristStretch, 0, 1, 50.0, "forearm_flexors forearm_extensors");

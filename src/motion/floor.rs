@@ -1405,7 +1405,7 @@ pub fn crawl(r: &mut Rig, o: &O, _a: f32, t: f32) {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum S {
     DownDog, DogPedal, DogLeg, Child, Cobra, Sphinx, CatCow, Camel, BridgePose, FoldStand, FoldHalf, FoldSit, Butterfly, Frog, Pigeon, Warrior1, Warrior2, Warrior3,
-    Triangle, SideAngle, Tree, Chair, ChairTwist, LowLunge, HalfSplit, LungeTwist, Quad, QuadLying, HamLying, HamStand, Figure4, TwistLying, TwistSit, CrossArm, TriStretch, Chest, Lat,
+    Triangle, SideAngle, Tree, Chair, ChairTwist, LowLunge, HalfSplit, LungeTwist, Quad, QuadLying, HamLying, HamStand, Figure4, CowFace, KneelWrist, TwistLying, TwistSit, CrossArm, TriStretch, Chest, Lat,
     NeckSide, NeckTurn, NeckNod, NeckCircle, ChinTuck, CalfWall, WristStretch, HappyBaby, Corpse, EasySit, Straddle, Ninety, Shoulderstand, Plow, Fish, Bow, Locust, Boat, Eagle, Dancer, Crow,
     StandSplit, Splits, SideSplit, Hero, Puppy, OpenBook, ThreadNeedle, KneeChest, Garland, WideFold, HalfMoon, WallAngel, Mountain, HipFlexor, ItBand, Adductor, RollLeg, RollBack, RollGlute, RollIt,
     AnkleRock, AnkleRoll, Balance, SideBendSit, Biceps, Sleeper, Scorpion, Wheel, Handstand, Planche, DeepSquat, GermanHang, HumanFlag, Elbowlever, NeckCurl, NeckExt, LegsWall, ArmsUpSky, BackShoulder,
@@ -1488,8 +1488,8 @@ pub fn pose(r: &mut Rig, s: S, o: &O, a: f32, t: f32) {
             }
             r.mat(-0.75, 1.1);
         }
-        CatCow => {
-            let k = -wave;
+        CatCow | KneelWrist => {
+            let k = if s == KneelWrist { -0.35 } else { -wave };
             r.all_fours(mix(-24.0, 40.0, 0.5 + 0.5 * k), mix(-26.0, 34.0, 0.5 + 0.5 * k));
             let h = r.hips();
             let p = 84.0 + 12.0 * -k;
@@ -2167,6 +2167,17 @@ pub fn pose(r: &mut Rig, s: S, o: &O, a: f32, t: f32) {
         EasySit => {
             easy_sit(r);
             hands_on_knees(r);
+        }
+        CowFace => {
+            easy_sit(r);
+            r.hips_at(v3(0.0, 0.0, r.back + 0.03));
+            for x in LR {
+                let top = if x == R { 1.0 } else { 0.0 };
+                let w = v3(-sg(x) * 0.24, -0.10, 0.07 + 0.0 * top);
+                r.leg_ik(x, w, v3(0.0, -1.0, 0.25 + 0.35 * top), None);
+            }
+            hands_behind(r);
+            r.mat(-0.75, 0.55);
         }
         Ninety => {
             let k = if o.iso { 1.0 } else { wave.clamp(-1.0, 1.0) };
