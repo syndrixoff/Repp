@@ -212,7 +212,7 @@ impl Rig<'_> {
         self.solve();
         let k = v3(sg(x) * (self.hip_w + 0.02), self.hip(x).y - fwd, 0.055);
         let w = k + v3(0.0, self.shank, 0.015);
-        self.leg_ik(x, w, FW + DN * 0.35, Some(M3::rot(V3::X, 165.0)));
+        self.leg_ik(x, w - V3::Z * 0.03, FW + DN * 0.35, Some(M3::rot(V3::X, 150.0)));
     }
     /// Tall kneeling; `half` puts that side's foot in front.
     pub fn kneel(&mut self, half: Option<usize>, pitch: f32) {

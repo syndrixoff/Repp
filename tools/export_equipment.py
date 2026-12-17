@@ -231,7 +231,7 @@ fly_a = lambda X: ((X[:, 0] < -.327) & (X[:, 2] > .70) & (X[:, 2] < 1.42) & (X[:
 part('fly_arm_a', '38_pec_deck', 1.68, 0, fly_a, (-.36, .20, 1.28), 1100, x0=-.073)
 part('fly_arm_b', '38_pec_deck', 1.68, 0, lambda X: X[:, 0] > .50, (.50, .20, 1.28), 1100, x0=-.073)
 machine('lat_seat', '17_lat_pulldown', 2.15, 0, lambda X: (ab(X) > .17) & box(X, (-.7, .7), (-.2, .2), (.535, .78)), (0., .55), yaw=180, drop=lambda X: box(X, (-.7, .7), (.20, .50), (1.45, 1.92)), tris=5500)
-machine('row_seat', '18_seated_cable_row', 2.0, 0, yaw=180, drop=lambda X: box(X, (-.2, .2), (-.28, .36), (.458, .78)), tris=5500)
+machine('row_seat', '18_seated_cable_row', 2.0, 0, yaw=180, drop=lambda X: box(X, (-.2, .2), (-.28, .36), (.458, .78)) | box(X, (-.7, .7), (-.07, .27), (.37, .5)), tris=5500)
 def smith():
     """The rails lean a little; they are set upright so that the bar moves straight, and stand at y = 0."""
     o, X = fresh('31_smith_machine'); X -= mid(X); X *= 2.15 / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); paint(o, X, .20)

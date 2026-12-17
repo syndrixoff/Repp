@@ -1142,11 +1142,15 @@ pub fn row(r: &mut Rig, o: &O, a: f32, t: f32) {
                 let c = ends[0].lerp(ends[1], 0.5);
                 if o.w < 0.7 {
                     // the V grip points along the cable
-                    r.gear.push(("v_grip", Xf::new(M3(V3::X, -V3::Z, V3::Y) * M3::rot(V3::X, 90.0), c)));
+                    let m = M3(V3::X, -V3::Z, V3::Y) * M3::rot(V3::X, 90.0);
+                    r.gear.push(("v_grip", Xf::new(m, c)));
+                    // the cable ends in the ring on the top of the grip
+                    let hook = c + m * v3(0.0, 0.0, 0.117);
+                    r.prop.tube(&[(hook, 0.005), (out, 0.005)], 6, STEEL);
                 } else {
                     r.cable_bar(ends[0], ends[1], out);
+                    r.prop.tube(&[(c, 0.005), (out, 0.005)], 6, STEEL);
                 }
-                r.prop.tube(&[(c, 0.005), (out, 0.005)], 6, STEEL);
             }
         }
         4 => {

@@ -622,13 +622,17 @@ impl<'f> Rig<'f> {
         let (fi, r0) = (self.ix.arm[x].fingers, m);
         for k in 1..5 {
             let i = [fi[k * 3], fi[k * 3 + 1], fi[k * 3 + 2]];
-            for j in i {
+            // a relaxed hand: the fingers fan out a little and bend slightly at each joint
+            let fan = [-9.0, -3.0, 4.0, 11.0][k - 1] * sg(x);
+            for (n, j) in i.into_iter().enumerate() {
                 let b = &self.fig.bones[j];
                 let t = b.tail - b.head;
                 let flat = t.off(g.palm.unit());
                 let ax = t.cross(flat);
                 let q = if ax.len() > 1e-7 { M3::rot(ax, deg_between(t, flat)) } else { M3::ID };
-                self.rot[j] = Some(r0 * q);
+                let spread = if n == 0 { M3::rot(g.palm.unit(), fan) } else { M3::ID };
+                let arch = M3::rot(t.cross(g.palm.unit()), 7.0 * (n as f32 + 1.0) * 0.5);
+                self.rot[j] = Some(r0 * spread * q * arch);
             }
         }
     }
