@@ -17,14 +17,14 @@ impl Rig<'_> {
         self.gear.push((name, Xf::new(if turned { BACKWARDS } else { M3::ID }, V3::ZERO)));
     }
     /// Moving arm on the axle `piv`, turned so that its point `rest` (from the axle) faces `to`. Returns that point.
-    fn arm_to(&mut self, name: &'static str, turned: bool, piv: V3, rest: V3, to: V3) -> f32 {
+    pub(super) fn arm_to(&mut self, name: &'static str, turned: bool, piv: V3, rest: V3, to: V3) -> f32 {
         let b = if turned { BACKWARDS } else { M3::ID };
         let deg = ang(to - piv) - ang(b * rest);
         self.gear.push((name, Xf::new(M3::rot(V3::X, deg) * b, piv)));
         deg
     }
     /// Cushion under the hips and behind the back, for the skin to rest on.
-    fn cushions(&mut self, seat: V3, half: V3, back: Option<(V3, f32)>) {
+    pub(super) fn cushions(&mut self, seat: V3, half: V3, back: Option<(V3, f32)>) {
         self.solid.push(Solid::Slab(M3::ID, seat - V3::Z * half.z, half, true));
         if let Some((p, lean)) = back {
             let m = M3::rot(V3::X, -lean);
@@ -32,7 +32,7 @@ impl Rig<'_> {
         }
     }
     /// Sits with the back against the point `back` of a rest that leans by `lean`, hips over a seat of height `seat`.
-    fn sit_back(&mut self, back: V3, lean: f32, seat: f32, feet: f32) {
+    pub(super) fn sit_back(&mut self, back: V3, lean: f32, seat: f32, feet: f32) {
         self.body(-lean, 0.0, 0.0, 0.0, lean * 0.5);
         let h = back + self.pelvis * v3(0.0, -self.back - 0.004, 0.0);
         self.hips_at(v3(0.0, h.y, seat + 0.092));
@@ -43,7 +43,7 @@ impl Rig<'_> {
     }
     /// Roller on an arm of length `r` around `piv` that rolls along a limb starting at `from` in direction `d`;
     /// `n` is the side it touches and `off` the distance of its middle from the bone.
-    fn roll(&self, piv: V3, r: f32, from: V3, d: V3, n: V3, off: f32) -> V3 {
+    pub(super) fn roll(&self, piv: V3, r: f32, from: V3, d: V3, n: V3, off: f32) -> V3 {
         let flat = |v: V3| yz(v.y, v.z);
         let (d, n) = (flat(d).unit(), flat(n).unit());
         let q = flat(from) + n * off - piv;
@@ -237,5 +237,149 @@ impl Rig<'_> {
         let piv = yz(0.375, 1.49);
         self.arm_to("shrug_arm", false, piv, yz(-0.785, 0.115), yz(-0.41, top.z));
         self.solid.push(Solid::Slab(M3::ID, yz(y, z * 0.5), v3(0.4, 0.35, z * 0.5), true));
+    }
+    /// Arm of the fly machine on its axle `piv`, stretched a little so that its handle is in the hand.
+    fn fly_arm(&mut self, x: usize, piv: V3) {
+        let h = self.stub(x, 0.0145);
+        let left = sg(x) < 0.0;
+        // handle of the model, seen from the axle
+        let rest = v3(if left { -0.385 } else { 0.39 }, -0.20, -0.41);
+        let to = v3(h.x - piv.x, h.y - piv.y, 0.0);
+        let flat = v3(rest.x, rest.y, 0.0);
+        let k = to.len() / flat.len();
+        let m = M3::rot(V3::Z, (to.y.atan2(to.x) - flat.y.atan2(flat.x)).to_degrees());
+        // longer only along its own direction, so that the handle keeps its thickness
+        let d = flat.unit();
+        let long = |v: V3| m * (v + d * (v.dot(d) * (k - 1.0)));
+        let up = ((piv.z - h.z) / -rest.z).clamp(0.8, 1.5);
+        self.gear.push((if left { "fly_arm_a" } else { "fly_arm_b" }, Xf::new(M3(long(V3::X), long(V3::Y), V3::Z * up), piv)));
+    }
+    /// Chest fly, sitting with the back on the rest.
+    pub fn fly_machine(&mut self, a: f32) {
+        self.frame("pec_deck", false);
+        self.sit_back(yz(-0.085, 0.70), 13.0, 0.615, 0.0);
+        for x in LR {
+            let f = self.trunk;
+            self.arm(f, x, 82.0, mix(-2.0, 72.0, a), 38.0, v3(-0.6, -1.0, 0.0), Hand::Sup(0.0));
+            self.close(x, 0.0145);
+            let s = self.shoulder(x);
+            self.fly_arm(x, v3(s.x * 1.2, 0.10, 1.60));
+        }
+    }
+    /// Rear shoulder fly: the same machine, chest against the rest.
+    pub fn rear_machine(&mut self, a: f32) {
+        self.frame("pec_deck", true);
+        self.body(12.0, 0.0, 0.0, 0.0, -4.0);
+        self.hips_at(v3(0.0, 0.085 + self.front + 0.05, 0.615 + 0.092));
+        let h = self.hips();
+        for x in LR {
+            self.plant(x, 0.30, -h.y + self.thigh * 0.85, 0.0, 22.0, 0.0);
+        }
+        self.cushions(yz(h.y, 0.615), v3(0.18, 0.2, 0.04), None);
+        for x in LR {
+            let f = self.trunk;
+            self.arm(f, x, 84.0, mix(84.0, -4.0, a), 16.0, v3(-0.8, -1.0, 0.0), Hand::Sup(0.0));
+            self.close(x, 0.0145);
+            let s = self.shoulder(x);
+            self.fly_arm(x, v3(s.x * 1.2, -0.10, 1.60));
+        }
+    }
+    /// Hack squat: the sled slides on the rails, the feet stay on the plate. `a` is the depth.
+    pub fn hack_machine(&mut self, a: f32) {
+        self.frame("hack", false);
+        let rail = yz(0.788, 0.616);
+        self.body(-55.0, 0.0, 0.0, 0.0, 8.0);
+        self.hips_at(V3::ZERO);
+        // shoulders under the pads while the sled is at its lowest place in the model
+        let low = yz(0.315, 0.935) - self.chest();
+        let (edge, n) = (yz(-0.40, 0.36), yz(0.75, 0.66));
+        let gap = (low - edge).dot(n) - self.ankle - 0.01;
+        let top = ((self.leg_at(9.0) - gap) / rail.dot(n)).clamp(0.1, 0.7);
+        let s = mix(top, (self.leg_at(112.0) - gap) / rail.dot(n), a).max(0.0);
+        self.hips_at(low + rail * s);
+        let q = low + rail * top;
+        let foot = q - n * ((q - edge).dot(n) - self.ankle - 0.006);
+        for x in LR {
+            self.leg_ik(x, foot + V3::X * (sg(x) * 0.15), v3(sg(x) * 0.35, 0.0, 1.0), Some(M3::rot(V3::Z, sg(x) * 8.0) * M3::rot(V3::X, -48.6)));
+        }
+        self.gear.push(("hack_arm", Xf::new(M3::ID, rail * s)));
+        let m = M3::rot(V3::X, -55.0);
+        let b = self.chest() + m * v3(0.0, self.back + 0.035, -0.25);
+        self.solid.push(Solid::Slab(m, b, v3(0.26, 0.03, 0.36), false));
+        for x in LR {
+            self.hold(x, yz(0.245, 0.885) + rail * s + V3::X * (sg(x) * 0.45), v3(0.0, -0.25, 0.97), 0.0155, v3(sg(x) * 0.8, 0.6, -0.4), 0.0, 0.0);
+        }
+    }
+    /// Hip thrust under a padded roller; the back rest turns with the trunk.
+    pub fn thrust_machine(&mut self, a: f32) {
+        self.frame("hip_thrust", false);
+        let el = mix(40.0, -1.0, a);
+        self.body(el - 90.0, 0.0, 0.0, 0.0, mix(16.0, 24.0, a));
+        self.hips_at(V3::ZERO);
+        let c = self.chest();
+        self.hips_at(yz(0.43, 0.90) - c);
+        for x in LR {
+            let y = -0.60;
+            self.plant_r(x, v3(sg(x) * 0.16, y, 0.215 + (-0.25 - y) * 0.2), M3::rot(V3::Z, sg(x) * 8.0) * M3::rot(V3::X, -11.0), v3(sg(x) * 0.12, -0.2, 1.0));
+        }
+        let t = self.trunk;
+        let rest = self.chest() + t * v3(0.0, self.back + 0.012, 0.0);
+        self.gear.push(("hip_thrust_pad", Xf::new(M3::rot(V3::X, el - 46.0), yz(rest.y, rest.z))));
+        let h = self.hips();
+        let piv = yz(0.51, 0.82);
+        let q = self.roll(piv, 0.632, yz(h.y, h.z) + t * v3(0.0, 0.0, 0.02), -(t * V3::Z), -(t * V3::Y), self.front + 0.075);
+        self.arm_to("hip_thrust_arm", false, piv, yz(-0.566, -0.275), q);
+        self.solid.push(Solid::Rod(q - V3::X * 0.24, q + V3::X * 0.24, 0.072));
+        for x in LR {
+            self.hold(x, q + V3::X * (sg(x) * 0.30), V3::X * -sg(x), 0.0175, v3(sg(x), 0.6, 0.2), 0.0, 0.0);
+        }
+    }
+    /// Standing calf raise under shoulder pads, the balls of the feet on a step.
+    pub fn calf_machine(&mut self, rise: f32) {
+        self.frame("shrug", false);
+        let (deck, step) = (0.14, 0.09);
+        let heel = mix(-18.0, 38.0, rise);
+        let lift = heel.to_radians().sin() * 0.135;
+        self.body(0.0, 0.0, 0.0, 0.0, 0.0);
+        self.hips_at(yz(-0.40, self.hip_z + deck + step + lift - 0.014));
+        let c = self.chest();
+        self.shift_by(v3(0.0, -0.40 - c.y, 0.0));
+        let y = -self.hips().y + self.ball_fwd() - self.rest_hip_fwd();
+        for x in LR {
+            self.plant(x, 0.10, y, deck + step, 4.0, heel);
+        }
+        self.step_box(v3(0.0, -y - 0.04, deck + step * 0.5), v3(0.26, 0.10, step * 0.5));
+        let top = self.shoulder(L).lerp(self.shoulder(R), 0.5) + V3::Z * 0.062;
+        self.arm_to("shrug_arm", false, yz(0.375, 1.49), yz(-0.785, 0.115), yz(-0.41, top.z));
+        for x in LR {
+            let s = self.shoulder(x);
+            self.hold(x, v3(sg(x) * 0.24, s.y - 0.20, s.z + 0.02), v3(0.0, -1.0, 0.0), 0.0145, v3(sg(x) * 0.5, 0.2, -1.0), 0.0, 0.0);
+            self.stub(x, 0.0145);
+        }
+    }
+    /// Calf press on the seated leg press: legs almost straight, the balls of the feet on the lower edge of the plate.
+    pub fn calf_press(&mut self, a: f32) {
+        self.frame("seat_press", false);
+        let lean = 15.0;
+        self.body(-lean, 0.0, 0.0, 0.0, lean * 0.5);
+        let up = 15.0f32.to_radians();
+        let (p, n) = (yz(-0.795, 0.78), yz(up.cos(), up.sin()));
+        let down = yz(n.z, -n.y);
+        let point = mix(-14.0, 34.0, a);
+        let hz = 0.565 + 0.092;
+        let ball = p + down * 0.14 + n * 0.004;
+        let heel = ball + down * (0.125 * point.to_radians().cos()) + n * (self.ankle + 0.125 * point.to_radians().sin());
+        let reach = self.leg_at(10.0);
+        let hy = heel.y + (reach * reach - (heel.z - hz).powi(2)).max(0.04).sqrt();
+        self.hips_at(yz(hy, hz));
+        for x in LR {
+            self.plant_r(x, ball + V3::X * (sg(x) * 0.10), M3::rot(V3::X, -105.0 + point), v3(sg(x) * 0.1, 0.1, 1.0));
+        }
+        let back = yz(hy, hz) - self.pelvis * v3(0.0, -self.back - 0.004, 0.0);
+        self.gear.push(("seat_press_arm", Xf::new(M3::ID, yz(back.y - 0.645, 0.0))));
+        self.cushions(yz(hy - 0.1, 0.565), v3(0.19, 0.2, 0.04), Some((back, lean)));
+        for x in LR {
+            self.hold(x, v3(sg(x) * 0.27, hy - 0.10, 0.63), v3(0.0, -1.0, 0.1), 0.0145, v3(sg(x), 0.6, 0.0), 0.0, 0.0);
+        }
     }
 }

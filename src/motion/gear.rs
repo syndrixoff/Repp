@@ -9,7 +9,6 @@ pub const PAD: [u8; 3] = [56, 59, 68];
 pub const WOOD: [u8; 3] = [176, 138, 96];
 pub const BAND: [u8; 3] = [196, 66, 62];
 pub const ROPE: [u8; 3] = [60, 62, 68];
-pub const MAT: [u8; 3] = [46, 52, 64];
 pub const BALL: [u8; 3] = [92, 112, 140];
 /// Radius of a foam roller on the floor.
 pub const FOAM: f32 = 0.075;
@@ -40,8 +39,6 @@ impl Rig<'_> {
             if plate > 0.0 {
                 let a = in_ + 0.02;
                 self.gear.push(("plate", Xf::new(M3(d * 0.042, up.1 * plate, up.2 * plate), c + d * (s * (a + 0.020)))));
-                let p = &mut self.prop;
-                p.tube(&[(c + d * (s * (a + 0.042)), 0.045), (c + d * (s * (a + 0.052)), 0.042)], 14, STEEL);
             }
         }
     }
@@ -156,22 +153,8 @@ impl Rig<'_> {
             self.gear.push(("decline", Xf::new(M3::rot(V3::X, deg + DECLINE) * M3(V3::X, V3::Y, v3(0.0, 0.0, top.z / DECLINE_TOP)), v3(top.x, top.y, 0.0))));
             return;
         }
-        let c = hip + m * v3(0.0, 0.36, -t);
-        self.pad(c, m, v3(0.145, 0.44, 0.032));
-        if deg > 0.0 {
-            self.pad(hip + v3(0.0, -0.16, -t - 0.01), M3::rot(V3::X, -6.0), v3(0.15, 0.15, 0.032));
-        } else {
-            let k = hip + m * v3(0.0, -0.40, -t);
-            self.pad(hip + m * v3(0.0, -0.16, -t), m, v3(0.145, 0.16, 0.032));
-            self.prop.rod(k + v3(-0.2, -0.03, 0.06), k + v3(0.2, -0.03, 0.06), 0.05, PAD);
-            self.post(v3(0.0, k.y - 0.04, 0.0), k + v3(0.0, -0.03, 0.05));
-        }
-        self.post(v3(0.0, hip.y - 0.22, 0.03), v3(0.0, c.y + 0.30, 0.03));
-        self.post(v3(0.0, hip.y - 0.12, 0.03), hip + v3(0.0, -0.12, -t - 0.03));
-        self.post(v3(0.0, c.y + 0.20, 0.03), c - m * v3(0.0, -0.05, 0.04));
-        for y in [hip.y - 0.22, c.y + 0.30] {
-            self.prop.rod(v3(-0.24, y, 0.03), v3(0.24, y, 0.03), 0.028, FRAME);
-        }
+        let top = hip + m * v3(0.0, 0.0, -t);
+        self.gear.push(("decline", Xf::new(M3::rot(V3::X, deg + DECLINE) * M3(V3::X, V3::Y, v3(0.0, 0.0, top.z / DECLINE_TOP)), v3(top.x, top.y, 0.0))));
     }
     /// Box or step with its top at `z`.
     pub fn step_box(&mut self, c: V3, half: V3) {
@@ -183,10 +166,8 @@ impl Rig<'_> {
     pub fn stool(&mut self, z: f32) {
         self.solve();
         let h = self.hips();
-        self.pad(v3(h.x, h.y - 0.05, z - 0.035), M3::ID, v3(0.18, 0.18, 0.035));
-        self.post(v3(h.x, h.y - 0.05, 0.02), v3(h.x, h.y - 0.05, z - 0.06));
-        self.prop.rod(v3(h.x - 0.2, h.y - 0.05, 0.025), v3(h.x + 0.2, h.y - 0.05, 0.025), 0.025, FRAME);
-        self.prop.rod(v3(h.x, h.y - 0.27, 0.025), v3(h.x, h.y + 0.17, 0.025), 0.025, FRAME);
+        let _ = h;
+        self.seat_bench(z);
     }
     /// Flat gym bench under a seated figure, with its end between the legs.
     pub fn seat_bench(&mut self, z: f32) {
@@ -198,6 +179,9 @@ impl Rig<'_> {
     pub fn machine_seat(&mut self, lean: f32, stack: bool) {
         self.solve();
         let h = self.hips();
+        if !stack {
+            return self.bench(h, 90.0 - lean);
+        }
         let m = M3::rot(V3::X, -lean);
         let z = h.z - 0.115;
         self.pad(v3(0.0, h.y - 0.11, z), M3::ID, v3(0.19, 0.21, 0.035));
@@ -222,7 +206,6 @@ impl Rig<'_> {
     pub fn stub(&mut self, x: usize, r: f32) -> V3 {
         self.solve();
         let (c, a, _) = self.handle(x, r);
-        self.prop.rod(c - a * 0.065, c + a * 0.065, r, ROPE);
         self.bars.push((c - a * 0.065, c + a * 0.065, r));
         self.grips.push((c, a));
         c
@@ -274,7 +257,7 @@ impl Rig<'_> {
         let m = M3(out.cross(V3::Z), out, V3::Z);
         self.gear.push(("column", Xf::new(m, v3(p.x, p.y, 0.0))));
         self.gear.push(("pulley", Xf::new(m, v3(p.x, p.y, to.z))));
-        self.prop.rod(v3(p.x, p.y, 0.10), v3(p.x, p.y, 2.12), 0.036, STEEL);
+        self.place("pole", v3(p.x, p.y, 0.10), m, v3(1.0, 1.0, 2.02));
     }
     /// Stretchy band; thinner the longer it gets.
     pub fn band(&mut self, pts: &[V3]) {
@@ -317,12 +300,34 @@ impl Rig<'_> {
         let from = self.from_hand(from, to);
         self.prop.tube(&[(from, 0.010), (to, 0.010)], 6, ROPE);
     }
+    /// An upright of the rack at `p`, the rest of the rack behind it, seen from the body.
+    pub fn upright(&mut self, p: V3) {
+        self.solve();
+        let h = self.hips();
+        let out = v3(p.x - h.x, p.y - h.y, 0.0);
+        let out = if out.len() < 0.05 { -V3::Y } else { out.unit() };
+        let m = M3(out.cross(V3::Z), out, V3::Z);
+        // the rack stands behind the body rather than in front of it
+        let side = if m.0.y < -0.3 { -1.0 } else { 1.0 };
+        let c = v3(p.x, p.y, 2.2) + m.0 * (0.565 * side) + out * 0.03;
+        self.place("pull_rack", c, m, v3(1.2, 0.8, 2.2));
+    }
+    /// Straight bar of a cable station in both hands, hanging on the cable that goes to `to`.
+    pub fn cable_bar(&mut self, a: V3, b: V3, to: V3) -> V3 {
+        let c = a.lerp(b, 0.5);
+        let w = (a - b).len();
+        let (name, len) = if w > 0.56 { ("lat_bar", 1.18) } else { ("short_bar", 0.52) };
+        let k = ((w + 0.16) / len).max(1.0);
+        let m = hang(a - b, c - to);
+        self.place(name, c, m, v3(k, 1.0, 1.0));
+        self.bars.push((a + (a - c) * 0.3, b + (b - c) * 0.3, 0.0145));
+        c
+    }
     /// Overhead bar with two uprights.
     pub fn high_bar(&mut self, c: V3, half: f32) {
-        // the hands hold a straight bar; the rack stands behind it
-        self.prop.rod(c - V3::X * half, c + V3::X * half, 0.0155, STEEL);
+        // the hands hold the front cross bar of the rack
         self.bars.push((c - V3::X * half, c + V3::X * half, 0.0155));
-        self.gear.push(("pull_rack", Xf::new(M3(V3::X * (half * 2.06), V3::Y, V3::Z * (c.z + 0.03)), c + v3(0.0, 0.27, 0.0))));
+        self.gear.push(("pull_rack", Xf::new(M3(V3::X * (half * 2.06), V3::Y, V3::Z * (c.z + 0.018)), c + v3(0.0, 0.0, 0.018))));
     }
     /// Two parallel bars along y at height `z`, `half` apart from the midline.
     pub fn parallel_bars(&mut self, y: f32, z: f32, half: f32) {
@@ -333,7 +338,7 @@ impl Rig<'_> {
         }
     }
     pub fn mat(&mut self, y0: f32, y1: f32) {
-        self.prop.cuboid(Xf::new(M3::ID, v3(0.0, (y0 + y1) * 0.5, -0.008)), v3(0.34, (y1 - y0) * 0.5, 0.008), 0.004, MAT);
+        self.place("mat", v3(0.0, (y0 + y1) * 0.5, 0.0), M3::ID, v3(0.68, y1 - y0, 0.014));
     }
     pub fn wall(&mut self, y: f32) {
         self.solid.push(Solid::Slab(M3::ID, v3(0.0, y + 0.03, 1.05), v3(0.62, 0.03, 1.05), false));
@@ -342,7 +347,7 @@ impl Rig<'_> {
 }
 
 /// Orientation for an item whose handle is along its X and whose weight hangs along its -Z.
-fn hang(axis: V3, down: V3) -> M3 {
+pub fn hang(axis: V3, down: V3) -> M3 {
     let x = axis.unit();
     let z = (-down).off(x).unit();
     M3(x, z.cross(x), z)

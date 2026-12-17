@@ -33,6 +33,27 @@ fn main() {
         }
         return;
     }
+    if a[0] == "loose" || a[0] == "drawn" {
+        // sheet loose [id ...]: equipment parts that hang in the air
+        for e in ex.iter().filter(|e| a.len() == 1 || a[1..].iter().any(|i| i.parse() == Ok(e.id))) {
+            let s = spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle);
+            let Some(q) = st.loose(e.id, false, &s, a[0] == "drawn") else { continue };
+            if !q.is_empty() { println!("{}\t{}\t{:?}\t{}", e.id, e.name, s.o, q.join("  ")); }
+        }
+        return;
+    }
+    if a[0] == "spots" {
+        // sheet spots <dir>: grey holes inside working muscles, stray yellow specks and frayed clothes, in test colours
+        spots(&mut st, &ex, &a[1]);
+        return;
+    }
+    if a[0] == "names" {
+        for e in &ex {
+            let s = spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle);
+            println!("{}\t{}\t{}\t{}", e.id, e.name, e.equipment, repp_min::motion::muscle_names(s.main).join(", "));
+        }
+        return;
+    }
     if a[0] == "signals" {
         use repp_min::{models::TrackingType as T, motion::catalog::Time};
         for e in &ex {
@@ -108,4 +129,84 @@ fn main() {
     let mut e = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(&a[0]).unwrap()), w as u32, h as u32);
     e.set_color(png::ColorType::Rgb); e.set_depth(png::BitDepth::Eight);
     e.write_header().unwrap().write_image_data(&out).unwrap();
+}
+
+/// Class of a pixel in test colours: 0 nothing, 1 skin, 2 clothes, 3 working muscle.
+fn class(p: &[u8]) -> u8 {
+    let (r, g, b) = (p[0], p[1], p[2]);
+    if p[3] < 200 || r.max(g).max(b) < 12 { 0 } else if r >= g && r >= b { 3 } else if b > g { 2 } else { 1 }
+}
+/// Connected areas: class, size, classes next to it (bits), a point of it.
+fn areas(m: &[u8], n: usize) -> Vec<(u8, usize, u8, usize)> {
+    let (mut seen, mut out, mut q) = (vec![false; m.len()], Vec::new(), Vec::new());
+    for i in 0..m.len() {
+        if seen[i] || m[i] == 0 { continue }
+        let (mut size, mut near) = (0, 0u8);
+        seen[i] = true;
+        q.push(i);
+        while let Some(j) = q.pop() {
+            size += 1;
+            let (x, y) = (j % n, j / n);
+            for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                let (x, y) = (x as i32 + dx, y as i32 + dy);
+                if x < 0 || y < 0 || x >= n as i32 || y >= n as i32 { near |= 1; continue }
+                let k = y as usize * n + x as usize;
+                if m[k] != m[i] { near |= 1 << m[k]; } else if !seen[k] { seen[k] = true; q.push(k); }
+            }
+        }
+        out.push((m[i], size, near, i));
+    }
+    out
+}
+fn spots(st: &mut Studio, ex: &[repp_min::models::Exercise], dir: &str) {
+    use repp_min::motion::catalog::Act;
+    const N: usize = 640;
+    st.probe = true;
+    let specs: Vec<_> = ex.iter().map(|e| (e, spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle))).collect();
+    // a pose with the arms away from the body, so that nothing hides anything
+    let (pid, pose) = specs.iter().find(|(e, s)| e.name.contains("Lateral Raise") && matches!(s.act, Act::Move(_)) && s.o.side == 0 && !s.o.seated).map(|(e, s)| (e.id, s)).expect("pose");
+    println!("pose {pid}");
+    let mut seen = std::collections::HashSet::new();
+    let save = |name: String, px: &[u8]| {
+        let mut e = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(format!("{dir}/{name}.png")).unwrap()), N as u32, N as u32);
+        e.set_color(png::ColorType::Rgba);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().unwrap().write_image_data(px).unwrap();
+    };
+    for (e, s) in &specs {
+        if !seen.insert((s.main, s.helps, s.o.side)) { continue }
+        let mut q = spec_for(pid, "", "", "");
+        q.act = pose.act; q.o = pose.o; q.o.side = s.o.side; q.time = pose.time; q.yaw = 0.0; q.main = s.main; q.helps = s.helps;
+        for f in [false, true] {
+            for v in 0..8 {
+                let yaw = v as f32 * 45.0;
+                let Some(px) = st.draw(pid, f, &q, 0.45 * st.len(&q), View { yaw, pitch: 4.0, zoom: 1.0 }, N, N, 1, 0) else { continue };
+                let m: Vec<u8> = px.chunks_exact(4).map(class).collect();
+                let mut bad = false;
+                for (c, size, near, at) in areas(&m, N) {
+                    let kind = if c == 3 && size < 90 && near & 1 == 0 { "speck" } else if c != 3 && near == 8 && size < 1500 { "hole" } else { continue };
+                    if size < 4 { continue }
+                    bad = true;
+                    println!("{kind}\t{}\t{}\t{}\tyaw {yaw}\t{size}\t{},{}\t{}|{}", e.id, e.name, if f { "f" } else { "m" }, at % N, at / N, s.main, s.helps);
+                }
+                if bad { save(format!("{}_{}_{yaw}", e.id, if f { "f" } else { "m" }), &px); }
+            }
+        }
+    }
+    // clothes in every movement, without any working muscle
+    for (e, s) in &specs {
+        let mut q = spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle);
+        (q.main, q.helps) = ("", "");
+        let _ = s;
+        for f in [false, true] {
+            for (p, yaw) in [(0.02, 0.0), (0.25, 120.0), (0.45, 0.0), (0.45, 240.0)] {
+                let Some(px) = st.draw(e.id, f, &q, p * st.len(&q), View { yaw, pitch: 8.0, zoom: 1.0 }, N, N, 1, 0) else { continue };
+                let m: Vec<u8> = px.chunks_exact(4).map(class).collect();
+                for (c, size, near, at) in areas(&m, N) {
+                    if size < 4 || size > 60 || near & 1 != 0 { continue }
+                    println!("{}\t{}\t{}\t{}\tp {p} yaw {yaw}\t{size}\t{},{}", if c == 1 { "tear" } else { "scrap" }, e.id, e.name, if f { "f" } else { "m" }, at % N, at / N);
+                }
+            }
+        }
+    }
 }

@@ -191,6 +191,8 @@ for pi, meshes in enumerate(parts):
     for k in (0, 1):
         now = look(k, suv).copy(); now[pelvis] = (HIP + side)[pelvis] if k == 0 else side[pelvis]   # the deep layer stays empty where nothing lies below
         if k == 0: now[middle] = (21 + side)[middle]
+        # the side of the belly ends at the waist; a strip of it further down would shine alone on the shorts
+        strip = (now % 64 == 22) & body & (P[:, 2] < waist(P) - .006); now[strip] = (26 + side)[strip] if k == 0 else side[strip]; print('strip', strip.mean().round(5))
         ids, inv = np.unique(now, return_inverse=True); inv = inv.ravel(); one = np.eye(len(ids), dtype='f4')[inv]
         thigh = (P[:, 2] < hip[2] + np.where((np.abs(P[:, 0]) > .09) & (P[:, 1] > -.06), .12, .02)) & (P[:, 2] > knee[2] + .05) & body; one[np.ix_(thigh, ids % 64 == 0)] *= .0; one[pelvis] = np.eye(len(ids), dtype='f4')[inv[pelvis]]
         knees = (P[:, 2] < knee[2] + .035 - .02 * np.clip(P[:, 1] / .05, -1, 1)) & (P[:, 2] > knee[2] - .12) & body; legs = np.isin(ids % 64, range(25, 35)); gone = one[:, legs].sum(1) * knees

@@ -10,7 +10,7 @@ use min_engine::render_3d::{v3, Xf, M3, V3};
 fn carry(r: &mut Rig, o: &O, d: f32) {
     match o.sup as i32 {
         1 => r.bar_on_back(o.g),
-        2 if matches!(o.g, G::Bb | G::Ez) => r.bar_in_front(),
+        2 if matches!(o.g, G::Bb | G::Ez | G::Smith) => r.bar_in_front(),
         2 => {
             for &x in o.sides() {
                 r.rack(x, o);
@@ -75,6 +75,12 @@ fn carry(r: &mut Rig, o: &O, d: f32) {
 /// Squats. k: 0 free, 1 wall, 2 box/bench behind, 3 Smith, 4 hack/pendulum machine, 5 belt, 6 sissy, 7 jump, 8 heels high,
 /// 9 landmine, 10 TRX, 11 pulse, 12 ball at wall, 13 reverse Nordic, 14 balance dome
 pub fn squat(r: &mut Rig, o: &O, a: f32, t: f32) {
+    if o.k == 4 {
+        return r.hack_machine(a);
+    }
+    if o.k == 5 {
+        return r.belt_machine(a);
+    }
     let wide = o.w > 1.25;
     let (w, out) = if wide { (0.30 * o.w / 1.4, 34.0) } else if o.w < 0.8 { (0.09, 6.0) } else { (0.185, 18.0) };
     let deep = if o.inc > 0.0 { 0.10 } else { -0.01 };
@@ -150,7 +156,7 @@ pub fn squat(r: &mut Rig, o: &O, a: f32, t: f32) {
             } else {
                 let h = r.hips() + v3(-0.42, -0.1, 0.1);
                 r.reach(R, h, v3(-0.4, 1.0, -0.5), Hand::Sup(0.0), 0.0, 0.0, 0.0);
-                r.prop.rod(v3(h.x, h.y, 0.0), v3(h.x, h.y, 1.5), 0.025, FRAME);
+                r.upright(h);
                 r.close(R, 0.025);
                 r.hand_on_hip(L);
             }
@@ -592,7 +598,7 @@ pub fn hinge(r: &mut Rig, o: &O, a: f32, _t: f32) {
         let p = v3(0.0, r.foot(L).y, 0.0) + from;
         if o.g == G::Band {
             r.band(&[m, p]);
-            r.prop.rod(v3(0.0, p.y, 0.0), v3(0.0, p.y, 1.2), 0.03, FRAME);
+            r.upright(p);
         } else {
             r.pulley(m, p);
         }
@@ -680,6 +686,9 @@ pub fn hinge(r: &mut Rig, o: &O, a: f32, _t: f32) {
 
 /// Hip bridges. `a` = 1 at the top. k: 0 floor, 1 shoulders on a bench, 2 feet on a ball, 3 frog, 4 feet on a dome, 5 march, 6 machine
 pub fn bridge(r: &mut Rig, o: &O, a: f32, t: f32) {
+    if o.k == 1 && o.g == G::Machine {
+        return r.thrust_machine(a);
+    }
     let a = if o.iso { 0.97 + 0.02 * a } else { a };
     let top = 0.0;
     let bench = o.k == 1 || o.k == 6;
@@ -786,9 +795,11 @@ pub fn bridge(r: &mut Rig, o: &O, a: f32, t: f32) {
 pub fn legs(r: &mut Rig, o: &O, a: f32, t: f32) {
     let bend = |from: f32, to: f32| [L, R].map(|x| if o.sides().contains(&x) { mix(from, to, o.eff(x, a, t)) } else { from });
     match o.k {
+        3 if o.g == G::Machine => r.sit_curl_machine(mix(8.0, 100.0, a)),
         1 if o.g == G::Machine => r.leg_extension(o, bend(94.0, 8.0)),
         2 if o.g == G::Machine => r.leg_curl(o, bend(6.0, 108.0)),
-        9 if o.g == G::Machine => r.seat_press(o, a),
+        0 | 9 if o.g == G::Machine => r.seat_press(o, a),
+        8 if o.g == G::Machine => r.calf_press(a),
         0 | 8 | 9 => {
             let rec = if o.k == 9 { -22.0 } else { -38.0 };
             r.body(rec, 8.0, 0.0, 0.0, 10.0);
@@ -905,14 +916,18 @@ pub fn legs(r: &mut Rig, o: &O, a: f32, t: f32) {
             r.body(10.0, 0.0, 0.0, 0.0, -6.0);
             r.legs_under(0.11, 6.0, 8.0);
             r.leg_fk(x, 4.0, 1.0, 0.0, mix(10.0, 108.0, a), 0.0);
-            for s in LR {
-                let p = r.at_chest(s, 0.20, 0.42, -0.10);
-                r.hold(s, p, V3::X * -sg(s), 0.0145, r.dir(s, 0.5, -0.4, -1.0), 0.0, 0.0);
+            if o.g != G::None {
+                for s in LR {
+                    r.hand_on_hip(s);
+                }
+            } else {
+                for s in LR {
+                    let p = r.at_chest(s, 0.20, 0.42, -0.10);
+                    r.hold(s, p, V3::X * -sg(s), 0.0145, r.dir(s, 0.5, -0.4, -1.0), 0.0, 0.0);
+                }
+                let h = r.handle(L, 0.0145).0.lerp(r.handle(R, 0.0145).0, 0.5);
+                r.rail(h);
             }
-            let h = r.handle(L, 0.0145).0.lerp(r.handle(R, 0.0145).0, 0.5);
-            r.prop.rod(h - V3::X * 0.32, h + V3::X * 0.32, 0.0155, STEEL);
-            r.post(v3(0.34, h.y, 0.0), h + V3::X * 0.34);
-            r.post(v3(-0.34, h.y, 0.0), h - V3::X * 0.34);
             ankle_load(r, x, o, v3(0.0, -0.85, 0.12));
         }
         5 => {
@@ -955,32 +970,26 @@ pub fn legs(r: &mut Rig, o: &O, a: f32, t: f32) {
         6 | 7 => {
             // knees fixed, body straight from knee to head
             let ang = if o.k == 6 { mix(4.0, 62.0, a) } else { mix(88.0, 6.0, a) };
-            let kz = if o.k == 6 { 0.055 } else { 0.86 };
+            let kz = if o.k == 6 { 0.055 } else { 0.905 };
             r.body(ang, 0.0, 0.0, 0.0, -10.0);
             let d = ang.to_radians();
             r.hips_at(v3(0.0, -d.sin() * r.thigh, kz + d.cos() * r.thigh));
             for x in LR {
                 let k = v3(sg(x) * 0.12, 0.0, kz);
-                r.leg_ik(x, k + v3(0.0, r.shank, 0.02), FW, Some(M3::rot(V3::X, if o.k == 6 { 120.0 } else { 88.0 })));
+                r.leg_ik(x, k + v3(0.0, r.shank, if o.k == 6 { 0.02 } else { 0.05 }), FW, Some(M3::rot(V3::X, if o.k == 6 { 120.0 } else { 88.0 })));
             }
             let f = r.foot(L);
             if o.k == 6 {
-                r.roller(v3(0.0, f.y - 0.02, f.z + 0.09), V3::X, 0.26, 0.045);
-                r.post(v3(0.30, f.y - 0.02, 0.0), v3(0.30, f.y - 0.02, f.z + 0.09));
-                r.post(v3(-0.30, f.y - 0.02, 0.0), v3(-0.30, f.y - 0.02, f.z + 0.09));
+                // the heels are held down by a loaded bar
+                r.barbell(v3(0.0, f.y - 0.05, 0.15), V3::X, 1.5, 0.15);
                 r.mat(-1.0, 0.2);
                 for x in LR {
                     let p = r.at_chest(x, 0.16, 0.22, 0.0);
                     r.reach(x, p, r.dir(x, 0.5, -0.2, -1.0), Hand::Sup(-70.0), 0.0, 0.0, 0.0);
                 }
             } else {
-                r.pad(v3(0.0, -0.04, kz - 0.10), M3::rot(V3::X, 20.0), v3(0.22, 0.14, 0.05));
-                r.prop.cuboid(Xf::new(M3::ID, v3(0.0, f.y + 0.13, f.z)), v3(0.22, 0.014, 0.17), 0.006, IRON);
-                r.roller(v3(0.0, f.y - 0.03, f.z + 0.09), V3::X, 0.22, 0.045);
-                r.roller(v3(0.0, f.y - 0.03, f.z - 0.09), V3::X, 0.22, 0.045);
-                r.post(v3(0.0, f.y + 0.08, 0.0), v3(0.0, f.y + 0.08, f.z + 0.1));
-                r.post(v3(0.0, -0.04, 0.0), v3(0.0, -0.04, kz - 0.13));
-                r.prop.rod(v3(0.0, -0.4, 0.03), v3(0.0, f.y + 0.3, 0.03), 0.035, FRAME);
+                let _ = f;
+                r.ghd(0.0);
                 r.arms_crossed();
             }
         }
@@ -995,7 +1004,7 @@ pub fn legs(r: &mut Rig, o: &O, a: f32, t: f32) {
             let k = r.knee(x);
             let p = v3(k.x, k.y - 0.95, k.z);
             r.band(&[p + V3::X * 0.02, k + v3(0.07, 0.05, 0.0), k + v3(0.0, 0.075, 0.0), k + v3(-0.07, 0.05, 0.0), p - V3::X * 0.02]);
-            r.prop.rod(v3(p.x, p.y, 0.0), v3(p.x, p.y, 1.0), 0.03, FRAME);
+            r.upright(p);
         }
         _ => {
             // sitting on the floor, pressing the knee down
@@ -1047,7 +1056,7 @@ pub fn ankle_load(r: &mut Rig, x: usize, o: &O, from: V3) {
         G::Band => {
             let a = if from.x == 0.0 { v3(f.x, from.y, from.z) } else { from };
             r.band(&[p, a]);
-            r.prop.rod(v3(a.x, a.y, 0.0), v3(a.x, a.y, 0.6), 0.025, FRAME);
+            r.upright(a);
         }
         _ => {}
     }
@@ -1060,10 +1069,12 @@ pub fn hip(r: &mut Rig, o: &O, a: f32, t: f32) {
     let x = if o.side == 2 { R } else { L };
     let a = if o.iso { 0.95 + 0.03 * a } else { a };
     match o.k {
-        0 | 2 | 8 | 11 | 12 | 14 | 18 => {
+        18 => r.kickback_machine(x, a),
+        6 | 7 if o.g == G::Machine => r.hip_machine(o.k == 7, if o.k == 6 { mix(4.0, 36.0, a) } else { mix(36.0, 7.0, a) }),
+        0 | 2 | 8 | 11 | 12 | 14 => {
             let sway = (t * std::f32::consts::TAU).sin();
             let lean = match o.k {
-                0 | 18 => 22.0,
+                0 => 22.0,
                 _ => 2.0,
             };
             r.body(lean, 0.0, if o.k == 2 { -sg(x) * 5.0 * a } else { 0.0 }, 0.0, -lean * 0.5);
@@ -1072,24 +1083,21 @@ pub fn hip(r: &mut Rig, o: &O, a: f32, t: f32) {
             let b = r.ball_fwd() - r.rest_hip_fwd();
             r.plant_r(st, v3(sg(st) * 0.09, -b, 0.0), M3::rot(V3::Z, sg(st) * 6.0), FW);
             match o.k {
-                0 | 18 => r.leg_fk(x, mix(lean + 10.0, -6.0, a), 1.0, 4.0, mix(20.0, if o.sup == 2.0 { 70.0 } else { 8.0 }, a), 0.0),
+                0 => r.leg_fk(x, mix(lean + 10.0, -6.0, a), 1.0, 4.0, mix(20.0, if o.sup == 2.0 { 70.0 } else { 8.0 }, a), 0.0),
                 2 => r.leg_fk(x, 2.0, mix(3.0, 38.0, a), 0.0, 4.0, -4.0),
                 8 => r.leg_fk(x, 10.0, mix(24.0, -18.0, a), 0.0, 4.0, 0.0),
                 11 => r.leg_fk(x, 18.0 + 46.0 * sway, 2.0, 0.0, 10.0, 0.0),
                 12 => r.leg_fk(x, 8.0, 6.0 + 28.0 * sway, 0.0, 4.0, 0.0),
                 _ => r.leg_fk(x, mix(4.0, 98.0, a), 2.0, 0.0, mix(6.0, if o.sup == 2.0 { 6.0 } else { 98.0 }, a), 10.0),
             }
-            if matches!(o.k, 0 | 8 | 2 | 12 | 11 | 18) {
+            if matches!(o.k, 0 | 8 | 2 | 12 | 11) && (o.g == G::None || o.k == 2 && o.g == G::Band) {
                 // steadying hand(s) on an upright
                 for s in LR {
                     let p = r.at_chest(s, 0.18, 0.44, -0.14);
                     r.hold(s, p, V3::X * -sg(s), 0.0145, r.dir(s, 0.5, -0.4, -1.0), 0.0, 0.0);
                 }
                 let h = r.handle(L, 0.0145).0.lerp(r.handle(R, 0.0145).0, 0.5);
-                r.prop.rod(h - V3::X * 0.34, h + V3::X * 0.34, 0.0155, STEEL);
-                for s in [-1.0, 1.0] {
-                    r.post(v3(s * 0.36, h.y, 0.0), v3(s * 0.36, h.y, h.z));
-                }
+                r.rail(h);
             } else {
                 for s in LR {
                     r.hand_on_hip(s);
@@ -1097,10 +1105,6 @@ pub fn hip(r: &mut Rig, o: &O, a: f32, t: f32) {
             }
             if o.g == G::Band && o.k == 2 {
                 r.loop_band(0.75);
-            } else if o.k == 18 {
-                let f = r.foot(x);
-                r.prop.cuboid(Xf::new(M3::rot(V3::X, 40.0), f + v3(0.0, 0.05, -0.07)), v3(0.10, 0.11, 0.012), 0.005, IRON);
-                r.lever(v3(sg(x) * 0.36, -0.10, 1.0), f + v3(sg(x) * 0.2, 0.05, -0.07));
             } else {
                 let from = match o.k {
                     0 => v3(0.0, -0.85, 0.14),
@@ -1264,6 +1268,12 @@ pub fn side_arms(r: &mut Rig, down: usize) {
 /// Calves. k: 0 standing, 1 seated, 2 donkey, 3 shins up, 4 machine, 5 Smith, 6 hack
 pub fn calf(r: &mut Rig, o: &O, a: f32, _t: f32) {
     let rise = if o.iso { 0.95 } else { a };
+    if matches!(o.k, 4 | 6) && o.g == G::Machine {
+        return r.calf_machine(rise);
+    }
+    if o.k == 1 && o.g == G::Machine {
+        return r.sit_calf_machine(rise);
+    }
     let one = o.side == 1 || o.side == 2;
     let x1 = if o.side == 2 { R } else { L };
     match o.k {
@@ -1328,10 +1338,7 @@ pub fn calf(r: &mut Rig, o: &O, a: f32, _t: f32) {
                         r.hold(x, v3(sg(x) * 0.20, s.y - 0.10, s.z - r.arm_len() * 0.90), V3::X * -sg(x), 0.0145, v3(sg(x), 0.6, 0.0), 0.0, 0.0);
                     }
                     let h = r.handle(L, 0.0145).0.lerp(r.handle(R, 0.0145).0, 0.5);
-                    r.prop.rod(h - V3::X * 0.34, h + V3::X * 0.34, 0.0155, STEEL);
-                    for s in [-1.0, 1.0] {
-                        r.post(v3(s * 0.36, h.y, 0.0), v3(s * 0.36, h.y, h.z));
-                    }
+                    r.rail(h);
                     if o.g == G::Machine {
                         let c = r.hips() + v3(0.0, 0.02, r.back + 0.04);
                         r.pad(c, M3::ID, v3(0.18, 0.12, 0.035));
@@ -1359,13 +1366,10 @@ pub fn calf(r: &mut Rig, o: &O, a: f32, _t: f32) {
                             r.hold(x, p, V3::X * -sg(x), 0.0145, r.dir(x, 0.5, -0.4, -1.0), 0.0, 0.0);
                         }
                         let h = r.handle(L, 0.0145).0.lerp(r.handle(R, 0.0145).0, 0.5);
-                        r.prop.rod(v3(-0.36, h.y, 1.16 * r.s() + step), v3(0.36, h.y, 1.16 * r.s() + step), 0.0155, STEEL);
+                        r.rail(v3(0.0, h.y, 1.16 * r.s() + step));
                         for x in LR {
                             let g = v3(sg(x) * 0.18, h.y, 1.16 * r.s() + step);
                             r.hold(x, g, V3::X * -sg(x), 0.0145, r.dir(x, 0.5, -0.4, -1.0), 0.0, 0.0);
-                        }
-                        for s in [-1.0, 1.0] {
-                            r.post(v3(s * 0.36, h.y, 0.0), v3(s * 0.36, h.y, 1.16 * r.s() + step));
                         }
                     }
                     G::Bb => r.bar_on_back(G::Bb),

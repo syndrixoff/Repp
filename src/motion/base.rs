@@ -1,5 +1,4 @@
 //! Starting positions and arm patterns shared by many movements.
-use super::gear::*;
 use super::rig::*;
 use min_engine::render_3d::{v3, M3, V3};
 
@@ -468,10 +467,6 @@ impl Rig<'_> {
     }
     /// Rack frame of a Smith machine around the bar.
     pub fn smith_rails(&mut self, y: f32) {
-        for s in [-1.0, 1.0] {
-            self.prop.rod(v3(s * 0.74, y, 0.0), v3(s * 0.74, y, 2.15), 0.019, STEEL);
-            self.prop.rod(v3(s * 0.74, y - 0.5, 0.03), v3(s * 0.74, y + 0.5, 0.03), 0.032, FRAME);
-        }
-        self.prop.rod(v3(-0.74, y, 2.15), v3(0.74, y, 2.15), 0.03, FRAME);
+        self.smith(y);
     }
 }

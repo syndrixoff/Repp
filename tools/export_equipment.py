@@ -44,6 +44,11 @@ def save(name, o, X, tris, vox=0):
     items.append(name); print('#', name, 'size', np.round(np.ptp(V, axis=0), 2), 'lo', np.round(V.min(0), 2), 'verts', len(V), 'tris', len(T) // 3)
 
 
+def crop(o, X, keep):
+    import bmesh
+    bm = bmesh.new(); bm.from_mesh(o.data); bm.verts.ensure_lookup_table(); bmesh.ops.delete(bm, geom=[v for v in bm.verts if not keep[v.index]], context='VERTS'); bm.to_mesh(o.data); bm.free(); return X[keep]
+
+
 mid = lambda q: (q.min(0) + q.max(0)) / 2
 # dumbbell, handle along X
 o, X = load(root + '/kaggle/out_v2/01_dumbbell_s42.glb'); ax = int(np.argmax(np.ptp(X, axis=0)))
@@ -66,19 +71,15 @@ X -= [0, 0, X[:, 2].max()]; save('rope', o, X, 1400)
 o, X = load(G + '22_v_grip_handle.glb'); X *= .20 / np.ptp(X[:, 1]); lo = X[X[:, 2] < X[:, 2].min() + .03]; X -= [0, 0, mid(lo)[2]]; save('v_grip', o, X, 1200)
 o, X = load(G + '30_ab_wheel.glb'); X *= .40 / np.ptp(X[:, 0]); save('ab_wheel', o, X, 1400)
 # one ring of the pair: origin at the bottom of the ring, strap going up
-o, X = load(G + '26_gymnastic_rings.glb'); print('#  rings', np.round(np.ptp(X, axis=0), 2)); X *= .235 / (np.ptp(X[X[:, 2] < 0][:, 2]) + 1e-9) * 1.0; save('rings', o, X, 1600)
+o, X = load(G + '26_gymnastic_rings.glb'); print('#  rings', np.round(np.ptp(X, axis=0), 2)); X *= .235 / (np.ptp(X[X[:, 2] < 0][:, 2]) + 1e-9) * 1.0; k = X[:, 0] < 0; X = crop(o, X, k); lo = X[X[:, 2] < X[:, 2].min() + .03]; X -= [mid(lo)[0], mid(lo)[1], X[:, 2].min() + .014]; save('rings', o, X, 1200)
 # stations
-for nm, f, yaw, S, tris in (('bench', '05_gym_bench', 90, (None, 1.22, .44), 1800), ('rack', '06_pullup_rack', 0, (1.22, 1.2, 2.35), 2600), ('dip', '24_dip_station', 0, (None, None, 1.42), 1800), ('captain', '29_captains_chair', 0, (None, None, 2.1), 2600),
-                            ('cable_station', '16_cable_station', 0, (None, None, 2.25), 3000), ('preacher', '13_preacher_bench', 0, (None, None, .98), 2400), ('back_ext', '27_back_extension_bench', 0, (None, None, .86), 2200), ('ghd', '28_glute_ham_bench', 0, (None, None, 1.08), 2400), ('smith', '31_smith_machine', 0, (1.95, 1.2, 2.2), 2600)):
+for nm, f, yaw, S, tris in (('bench', '05_gym_bench', 90, (None, 1.22, .44), 1800),):
     o, X = load(G + f + '.glb', yaw); s = np.ptp(X, axis=0); base = next(a / b for a, b in zip(S, s) if a); X *= [a / b if a else base for a, b in zip(S, s)]; X[:, 2] -= X[:, 2].min(); save(nm, o, X, tris)
 # ---- whole stations that take the place of drawn shapes
 def dim(o, k):
     ca = o.data.color_attributes[0]; c = np.empty(len(ca.data) * 4, 'f'); ca.data.foreach_get('color', c); c = c.reshape(-1, 4); c[:, :3] = np.minimum(c[:, :3], .55) * k; ca.data.foreach_set('color', c.ravel())
 
 
-def crop(o, X, keep):
-    import bmesh
-    bm = bmesh.new(); bm.from_mesh(o.data); bm.verts.ensure_lookup_table(); bmesh.ops.delete(bm, geom=[v for v in bm.verts if not keep[v.index]], context='VERTS'); bm.to_mesh(o.data); bm.free(); return X[keep]
 # bar of length 1 along X, shaft radius 14 mm, collars at 31 % from the middle
 o, X = load(G + '02_barbell.glb'); X /= np.ptp(X[:, 0]); r = np.linalg.norm(X[:, 1:] - mid(X[np.abs(X[:, 0]) < .1])[1:], axis=1); X[:, 1:] -= mid(X[np.abs(X[:, 0]) < .1])[1:]
 h = np.histogram(np.abs(X[:, 0])[r > np.median(r[np.abs(X[:, 0]) < .1]) * 2.6], 50, (0, .5)); col = h[1][np.argmax(h[0][:40])]; shaft = np.percentile(r[np.abs(X[:, 0]) < .1], 90); print('#  collar', col, 'shaft', shaft)
@@ -157,9 +158,9 @@ def within(X, poly):
     return r
 
 
-def machine(name, f, height, x0, arm=None, pivot=None, drop=None, move=0., tris=6500, arm_tris=2200, lift=.20, sx=1.):
+def machine(name, f, height, x0, arm=None, pivot=None, drop=None, move=0., tris=6500, arm_tris=2200, lift=.20, sx=1., yaw=0):
     def get():
-        o, X = fresh(f); X = X - mid(X); X *= height / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); X[:, 0] -= x0; paint(o, X, lift); return o, X
+        o, X = fresh(f, None, yaw); X = X - mid(X); X *= height / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); X[:, 0] -= x0; paint(o, X, lift); return o, X
     o, X = get(); sel = arm(X) if arm else np.zeros(len(X), bool); gone = drop(X) if drop else np.zeros(len(X), bool)
     if arm: A = X[sel]; print('#  ', name, 'arm', A.min(0).round(3), A.max(0).round(3), sel.sum())
     keep = ~sel & ~gone
@@ -180,6 +181,92 @@ machine('reverse_hyper', '73_reverse_hyper_machine', 1.3, 0, lambda X: (ab(X) < 
 machine('shrug', '76_shrug_machine', 1.9, 0, lambda X: (ab(X) < .47) & within(X, [(-.78, 1.5), (-.78, 1.9), (-.12, 1.9), (-.05, 1.70), (.36, 1.55), (.36, 1.42), (.10, 1.40), (.06, 1.27), (-.10, 1.27), (-.15, 1.5)]), (.375, 1.49), sx=.62)
 machine('seat_press', '77_horizontal_leg_press', 1.75, -.06, lambda X: (X[:, 1] > .20) & (X[:, 2] > .425) & (X[:, 0] < .27), (0, 0), arm_tris=5000)
 machine('landmine', '67_landmine', .24, 0, lambda X: X[:, 2] > .24 * .46, (-.033, .24 * .40), tris=700, arm_tris=500)
+# hack squat: the sled with back rest, shoulder pads and handles slides along the rails
+machine('hack', '32_leg_press', 1.5, 0, lambda X: np.where(ab(X) < .285, within(X, [(-.36, .34), (-.36, .48), (.15, .95), (.45, 1.45), (.85, 1.45), (.78, 1.04), (.45, .82), (-.20, .38)]), within(X, [(-.36, .46), (.15, .95), (.45, 1.45), (.85, 1.45), (.78, 1.12), (.45, .905), (.10, .675), (-.33, .385)])), (0, 0), arm_tris=3200, tris=4000)
+# chest fly: the app draws the two arms, they swing on axles above the shoulders
+machine('pec_deck', '38_pec_deck', 1.68, -.073, drop=lambda X: ((X[:, 0] < -.40 + .073) & (X[:, 2] > .70) & (X[:, 2] < 1.42) & (X[:, 1] < .16)) | (X[:, 0] < -.46 + .073) | (X[:, 0] > .46 + .073), tris=5000)
+# hip thrust: roller arms, and the back rest that turns with the trunk
+pad72 = lambda X: (ab(X) < .22) & within(X, [(.28, .60), (.24, .70), (.72, 1.25), (.90, 1.25), (.86, 1.02)])
+arm72 = lambda X: ~pad72(X) & within(X, [(-.32, .30), (-.32, .80), (.00, .80), (.05, .69), (.42, .88), (.62, .92), (.62, .745), (.46, .72), (.13, .60), (.13, .30)]) & ((ab(X) > .43) | (ab(X) < .27) | (X[:, 2] > .575 + .34 * X[:, 1]))
+drop72 = lambda X: (pad72(X) | ((ab(X) < .29) & (X[:, 1] < .40) & (X[:, 1] > .02) & (X[:, 2] > .60)) | ((ab(X) < .27) & (X[:, 1] > .69) & (X[:, 2] > .44))) & ~arm72(X)
+machine('hip_thrust', '72_hip_thrust_machine', 1.2, 0, arm72, (.51, .82), drop72, tris=4200, arm_tris=3600)
+o, X = fresh('72_hip_thrust_machine'); X -= mid(X); X *= 1.2 / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); paint(o, X, .20); X = crop(o, X, pad72(X)); print('#   pad', X.min(0), X.max(0)); X -= [0, .42, .775]; save('hip_thrust_pad', o, X, 900)
+# ---- cardio machines, the user facing -y
+def part(name, f, height, yaw, sel, at, tris=700, sx=1., lift=.20, x0=0):
+    """A moving piece cut out of a machine, with the point 'at' as its origin."""
+    o, X = fresh(f, None, yaw); X -= mid(X); X *= height / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); X[:, 0] -= x0; paint(o, X, lift); k = sel(X); Y = X[k]; print('#  part', name, Y.min(0).round(3), Y.max(0).round(3), k.sum())
+    X = crop(o, X, k) - np.array(at); X[:, 0] *= sx; save(name, o, X, tris)
+
+
+box = lambda X, x, y, z: (X[:, 0] > x[0]) & (X[:, 0] < x[1]) & (X[:, 1] > y[0]) & (X[:, 1] < y[1]) & (X[:, 2] > z[0]) & (X[:, 2] < z[1])
+machine('treadmill', '54_treadmill', 1.45, 0, yaw=180, tris=4500)
+machine('stairs', '59_stair_machine', 2.0, 0, yaw=180, tris=5500)
+seat58 = lambda X: box(X, (-.3, .3), (-.11, .03), (.318, .5))
+machine('rower', '58_rowing_machine', .95, 0, yaw=180, drop=seat58, tris=5500)
+part('rower_seat', '58_rowing_machine', .95, 180, seat58, (0, -.035, .318))
+machine('recumbent', '78_recumbent_bike', 1.25, 0, yaw=90, tris=5500)
+machine('spin_bike', '56_spin_bike', 1.2, 0, yaw=180, tris=5500)
+arms55 = lambda X: (np.abs(X[:, 0] - .02) > .115) & (X[:, 2] > .66) & (X[:, 1] < .45)
+crank55 = lambda X: box(X, (-.4, .4), (-.10, .10), (.44, .70)) & (np.abs(X[:, 0] - .02) > .05)
+machine('air_bike', '55_air_bike', 1.25, 0, yaw=270, drop=lambda X: arms55(X) | crank55(X), tris=6000)
+part('air_bike_arm_a', '55_air_bike', 1.25, 270, lambda X: arms55(X) & (X[:, 0] < 0), (0, -.20, .55), 1200)
+part('air_bike_arm_b', '55_air_bike', 1.25, 270, lambda X: arms55(X) & (X[:, 0] > 0), (0, -.20, .55), 1200)
+part('crank', '55_air_bike', 1.25, 270, crank55, (0, 0, 0), 500)
+hand57 = lambda X: (ab(X) > .17) & (X[:, 1] < -.45) & (X[:, 2] > .97)
+ped57 = lambda X: box(X, (-.4, .4), (-.62, .10), (.17, .40)) & (ab(X) > .05) & ~((X[:, 1] < -.50) & (X[:, 2] > .33))
+machine('elliptical', '57_elliptical', 1.6, 0, yaw=90, drop=lambda X: hand57(X) | ped57(X), tris=5000)
+for q, c in (('a', lambda X: X[:, 0] < 0), ('b', lambda X: X[:, 0] > 0)):
+    part('elliptical_arm_' + q, '57_elliptical', 1.6, 90, lambda X: hand57(X) & c(X), (0, -.67, .98), 900); part('elliptical_step_' + q, '57_elliptical', 1.6, 90, lambda X: ped57(X) & c(X), (0, 0, 0), 900)
+machine('ski', '60_ski_machine', 2.1, 0, yaw=180, drop=lambda X: (X[:, 2] > 1.94) & (ab(X) > .375), tris=4500)
+machine('sled', '68_sled', 1.0, 0, yaw=180, sx=.72, tris=4500)
+machine('belt_squat', '53_belt_squat', 1.3, 0, yaw=90, tris=4500)
+lev47 = lambda X: box(X, (-.22, .22), (.03, .165), (.86, 1.03))
+machine('assist', '47_assisted_pullup_dip', 2.2, 0, drop=lev47, sx=.70, tris=6000)
+part('assist_pad', '47_assisted_pullup_dip', 2.2, 0, lev47, (0, .097, .94), 700)
+machine('preacher_pad', '13_preacher_bench', .98, 0, yaw=180, tris=3500)
+machine('glute_ham', '28_glute_ham_bench', 1.08, 0, yaw=270, tris=4500)
+machine('knee_raise', '29_captains_chair', 2.1, 0, yaw=90, tris=4500, sx=.86)
+# ---- the sixteen machines of the last set
+fly_a = lambda X: ((X[:, 0] < -.327) & (X[:, 2] > .70) & (X[:, 2] < 1.42) & (X[:, 1] < .16)) | (X[:, 0] < -.387)
+part('fly_arm_a', '38_pec_deck', 1.68, 0, fly_a, (-.36, .20, 1.28), 1100, x0=-.073)
+part('fly_arm_b', '38_pec_deck', 1.68, 0, lambda X: X[:, 0] > .50, (.50, .20, 1.28), 1100, x0=-.073)
+machine('lat_seat', '17_lat_pulldown', 2.15, 0, yaw=180, drop=lambda X: box(X, (-.7, .7), (.20, .50), (1.45, 1.92)), tris=5500)
+machine('row_seat', '18_seated_cable_row', 2.0, 0, yaw=180, drop=lambda X: box(X, (-.2, .2), (-.28, .36), (.458, .78)), tris=5500)
+def smith():
+    """The rails lean a little; they are set upright so that the bar moves straight, and stand at y = 0."""
+    o, X = fresh('31_smith_machine'); X -= mid(X); X *= 2.15 / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); paint(o, X, .20)
+    q = (ab(X) > .55) & (ab(X) < .70) & (X[:, 1] < -.20); lo, hi = [np.median(X[q & (np.abs(X[:, 2] - z) < .06) & (X[:, 1] < -.18)][:, 1]) for z in (.9, 1.75)]; k = (hi - lo) / .85; print('#  smith rail', lo, hi)
+    Y = X.copy(); Y[:, 1] -= lo + k * (X[:, 2] - .9); bar = (np.abs(X[:, 2] - 1.28) < .055) & ((ab(X) < .52) | (ab(X) > .74)) & (np.abs(Y[:, 1]) < .12); Y = crop(o, Y, ~bar); save('smith', o, Y, 6000)
+smith()
+machine('sit_curl', '36_seated_leg_curl', 1.75, -.25, lambda X: ((X[:, 1] < -.50) & (X[:, 2] < .48) & (X[:, 2] > .12)) | box(X, (.31, .49), (-.80, -.40), (.12, .82)), (-.50, .80), tris=6000)
+machine('chest_press', '37_chest_press', 1.95, 0, lambda X: (X[:, 1] < -.22) & (X[:, 1] > -.62) & (X[:, 2] > .90) & (X[:, 2] < 1.80) & ((ab(X) > .20) | ((X[:, 2] > 1.50) & (ab(X) > .12))), (-.24, 1.90), yaw=270, tris=6000)
+machine('shoulder_press', '39_shoulder_press', 1.95, 0, lambda X: (X[:, 1] < -.17) & (X[:, 2] > .90) & (X[:, 2] < 1.80) & ((ab(X) > .22) | ((X[:, 2] > 1.55) & (ab(X) > .12))), (-.20, 1.90), tris=6000)
+side40 = lambda X: (ab(X) > .17) & (X[:, 0] < .60) & (X[:, 2] > .86) & (X[:, 2] < 1.56) & (X[:, 1] < .345) & ((ab(X) > .34) | (X[:, 2] > 1.28))
+machine('side_raise', '40_lateral_raise', 1.8, -.15, drop=side40, tris=6000)
+part('side_raise_arm_a', '40_lateral_raise', 1.8, 0, lambda X: side40(X) & (X[:, 0] < 0), (-.23, 0, 1.45), 1500, x0=-.15)
+part('side_raise_arm_b', '40_lateral_raise', 1.8, 0, lambda X: side40(X) & (X[:, 0] > 0), (.23, 0, 1.45), 1500, x0=-.15)
+machine('sit_row', '41_seated_row', 1.85, .045, lambda X: (ab(X) > .17) & (X[:, 2] > .82) & (X[:, 2] < 1.31) & (X[:, 1] > -.06), (0, 0), yaw=180, tris=6000)
+leg43 = lambda X: box(X, (-.42, .42), (-.70, -.08), (.09, .90)) & (ab(X) > .13) & ~((X[:, 2] > .46) & (X[:, 2] < .60) & (X[:, 1] > -.14) & (ab(X) < .24))
+machine('hip_sit', '43_hip_abductor_adductor', 1.65, -.26, drop=leg43, tris=6000)
+part('hip_sit_arm_a', '43_hip_abductor_adductor', 1.65, 0, lambda X: leg43(X) & (X[:, 0] < 0), (-.13, .10, 0), 1500, x0=-.26)
+part('hip_sit_arm_b', '43_hip_abductor_adductor', 1.65, 0, lambda X: leg43(X) & (X[:, 0] > 0), (.13, .10, 0), 1500, x0=-.26)
+machine('kickback', '44_glute_kickback', 1.75, .27, lambda X: ((X[:, 1] < -.36) & (X[:, 2] < .55) & (X[:, 2] > .28) & (X[:, 0] > -.52)) | box(X, (-.53, -.40), (-.52, -.22), (.30, 1.02)) | box(X, (-.86, -.40), (-.44, -.20), (.85, 1.0)), (-.33, .92), tris=6000)
+machine('sit_calf', '46_seated_calf', .90, 0, lambda X: (X[:, 1] < .10) & (X[:, 2] > .455) | box(X, (-.2, .2), (-.40, -.02), (.28, .5)), (.05, .515), tris=4000)
+arm48 = lambda X: (ab(X) < .46) & (((X[:, 2] > 1.12) & (X[:, 1] > .36)) | (X[:, 2] > 1.32))
+machine('ab_crunch', '48_ab_crunch', 1.85, -.35, drop=lambda X: arm48(X - [.25, 0, 0]), tris=5000)
+part('ab_crunch_arm', '48_ab_crunch', 1.85, 0, arm48, (0, .33, 1.08), 2600, x0=-.10)
+machine('torso_turn', '49_torso_rotation', 1.8, -.29, lambda X: (ab(X) < .34) & (X[:, 2] > .50) & (X[:, 2] < .90) & (X[:, 1] < .31), (.03, 0), tris=6000)
+machine('arm_curl', '50_biceps_curl', 1.55, -.02, lambda X: box(X, (-.55, .55), (-.90, -.485), (.50, .83)) | box(X, (-.60, -.41), (-.75, -.20), (.66, 1.2)), (-.36, .99), tris=6000)
+arm51 = lambda X: (ab(X) < .46) & (X[:, 1] > -.12) & (X[:, 1] < .32) & (((X[:, 2] > .97) & (ab(X) > .19)) | (X[:, 2] > 1.66))
+machine('arm_press', '51_triceps_extension', 1.75, -.29, drop=lambda X: arm51(X - [.09, 0, 0]), tris=5000)
+part('arm_press_arm', '51_triceps_extension', 1.75, 0, arm51, (0, 0, 0), 2400, x0=-.20)
+machine('pull_over', '52_pullover', 1.67, 0, lambda X: (X[:, 1] < .20) & (X[:, 2] > 1.05) & ((ab(X) > .30) | (X[:, 2] > 1.19)), (.07, 1.06), sx=.76, tris=6000)
+# grip of the wrist roller, unit width, its middle at the origin
+o, X = fresh('70_wrist_roller'); X -= mid(X); X *= .5 / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); X = crop(o, X, X[:, 2] > .435); X -= mid(X); X *= .52 / np.ptp(X[:, 0]); paint(o, X, .20); save('roller_grip', o, X, 700)
+# a piece of the pole of the cable station, 1 high
+o, X = fresh('16_cable_station'); X -= mid(X); X *= 2.3 / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); paint(o, X, .20); q = (X[:, 0] > 1) & (X[:, 2] > .4) & (X[:, 2] < .9) & (X[:, 1] < -.33) & (X[:, 1] > -.45); X = crop(o, X, q); X -= mid(X); X[:, 2] = (X[:, 2] - X[:, 2].min()) / np.ptp(X[:, 2]); save('pole', o, X, 300)
+# the flat part of the mat, 1 x 1 with its top at 0
+o, X = fresh('10_gym_mat'); X -= mid(X); X *= .1 / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); X = crop(o, X, (X[:, 0] > -.09) & (X[:, 2] < .03)); X = X[:, [1, 0, 2]] * [1, -1, 1]; X = unit(X, (1, 1, 1)) - [0, 0, .5]; paint(o, X, .26); save('mat', o, X, 400)
 # one column of the cable station, its pole on the z axis, the user on the -y side; the pulley block slides on the pole
 o, X = fresh('16_cable_station'); X -= mid(X); X *= 2.3 / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); paint(o, X, .20)
 pole = X[(X[:, 0] > 1) & (X[:, 2] > .4) & (X[:, 2] < .9) & (X[:, 1] < -.33) & (X[:, 1] > -.45)]; c = mid(pole); print('#   pole', c, np.ptp(pole, axis=0)); X -= [c[0], c[1], 0]

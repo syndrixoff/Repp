@@ -27,16 +27,14 @@ fn post(r: &mut Rig, o: &O) {
 /// k: 0 standing/seated, 1 preacher, 2 spider (chest on incline), 3 concentration, 4 drag, 5 bayesian (cable behind),
 /// 6 overhead cable, 7 incline bench, 8 lying, 9 cross body, 10 waiter, 11 rope
 pub fn curl(r: &mut Rig, o: &O, a: f32, t: f32) {
+    if o.g == G::Machine {
+        return r.curl_machine(a);
+    }
     match o.k {
         1 => {
             let z = r.seat_z() + 0.04;
             r.sit(z, 10.0);
-            r.stool(z - 0.10);
-            let m = M3::rot(V3::X, 48.0);
-            let c = r.chest() + v3(0.0, -0.30, -0.17);
-            r.pad(c, m, v3(0.28, 0.035, 0.17));
-            r.post(v3(0.0, c.y + 0.02, 0.0), c + v3(0.0, 0.02, -0.08));
-            r.prop.rod(v3(-0.25, c.y + 0.02, 0.025), v3(0.25, c.y + 0.02, 0.025), 0.028, FRAME);
+            r.preacher(50.0, z);
         }
         2 => {
             r.body(50.0, 0.0, 0.0, 0.0, -15.0);
@@ -132,7 +130,11 @@ pub fn load(r: &mut Rig, o: &O, from: V3, goblet: bool) {
                 ends.push(if o.k == 11 || !two || from.x != 0.0 || o.g == G::Band { r.stub(x, 0.0145) } else { r.handle(x, 0.0145).0 });
             }
             if o.g == G::Band {
-                let f = if from.z < 0.4 && from.y.abs() < 0.95 { v3(0.0, -(r.ball_fwd() - 0.06), 0.015) } else { base + from };
+                let near = from.z < 0.4 && from.y.abs() < 0.95;
+                let f = if near { v3(0.0, -(r.ball_fwd() - 0.06), 0.015) } else { base + from };
+                if !near && from.z < 2.1 {
+                    r.upright(f);
+                }
                 if two {
                     r.band(&[ends[0], f, ends[1]]);
                 } else {
@@ -140,10 +142,10 @@ pub fn load(r: &mut Rig, o: &O, from: V3, goblet: bool) {
                 }
             } else if two && from.x == 0.0 {
                 let c = ends[0].lerp(ends[1], 0.5);
-                if o.k != 11 {
-                    r.prop.rod(ends[0] + (ends[0] - c) * 0.35, ends[1] + (ends[1] - c) * 0.35, 0.0145, STEEL);
-                }
                 let p = base + from;
+                if o.k != 11 {
+                    r.cable_bar(ends[0], ends[1], p);
+                }
                 let j = c + (p - c).unit() * if o.k == 11 { 0.16 } else { 0.07 };
                 for (&x, e) in LR.iter().zip(&ends) {
                     if o.k == 11 {
@@ -152,8 +154,6 @@ pub fn load(r: &mut Rig, o: &O, from: V3, goblet: bool) {
                         let ax = if ax.dot(j - *e) > 0.0 { ax } else { ax * -1.0 };
                         r.prop.tube(&[(*e - ax * 0.075, 0.0135), (*e + ax * 0.05, 0.0135), (j, 0.012)], 8, ROPE);
                         r.ball_at(*e - ax * 0.085, 0.024, ROPE);
-                    } else {
-                        r.strap(*e, j);
                     }
                 }
                 r.pulley(j, p);
@@ -222,7 +222,7 @@ pub fn wrist_roller(r: &mut Rig, _o: &O, a: f32, t: f32) {
     }
     r.solve();
     let c = r.handle(L, 0.0175).0.lerp(r.handle(R, 0.0175).0, 0.5);
-    r.prop.rod(c - V3::X * 0.26, c + V3::X * 0.26, 0.0175, WOOD);
+    r.gear.push(("roller_grip", Xf::new(M3::ID, c)));
     let w = v3(c.x, c.y - 0.02, mix(0.35, c.z - 0.30, a));
     r.prop.tube(&[(c, 0.005), (w, 0.005)], 6, ROPE);
     r.plate(w - V3::Z * 0.12, V3::X, 0.12);
@@ -249,6 +249,9 @@ pub fn grip_hold(r: &mut Rig, o: &O, a: f32, _t: f32) {
 
 /// Triceps. k: 0 overhead, 1 pushdown, 2 kickback, 3 skullcrusher, 4 lying on the floor, 5 Tate press, 6 machine, 7 cross-body cable
 pub fn triceps(r: &mut Rig, o: &O, a: f32, t: f32) {
+    if o.k == 6 {
+        return r.triceps_machine(a);
+    }
     let bar = matches!(o.g, G::Bb | G::Ez);
     match o.k {
         2 => r.hinge(58.0, 22.0, 0.14),
@@ -258,7 +261,6 @@ pub fn triceps(r: &mut Rig, o: &O, a: f32, t: f32) {
             r.bench(h, o.inc);
         }
         4 => r.on_floor(0.50),
-        6 => post(r, &O { seated: true, g: G::Machine, ..*o }),
         1 | 7 => {
             r.body(8.0, 0.0, 0.0, 0.0, -4.0);
             r.legs_under(0.12, 8.0, 10.0);
@@ -292,7 +294,6 @@ pub fn triceps(r: &mut Rig, o: &O, a: f32, t: f32) {
             }
             3 | 4 => r.arm(M3::ID, x, 180.0 - 8.0, -90.0, 106.0 - 98.0 * a, v3(-0.06, 1.0, 0.0), n),
             5 => r.arm(M3::ID, x, mix(128.0, 172.0, a), 10.0, 118.0 * (1.0 - a) + 8.0, v3(-1.0, 0.0, -0.3), Hand::Sup(-80.0)),
-            6 => r.arm(M3::ID, x, 22.0, -60.0, 96.0 - 84.0 * a, v3(0.0, -1.0, 0.0), Hand::Sup(0.0)),
             7 => r.arm(M3::ID, x, 62.0, 60.0, 112.0 - 102.0 * a, v3(-1.0, -0.2, 0.2), Hand::Sup(0.0)),
             _ => r.arm(M3::ID, x, 166.0, 60.0, 112.0 - 102.0 * a, v3(-0.15, 1.0, 0.0), n),
         }
@@ -304,14 +305,6 @@ pub fn triceps(r: &mut Rig, o: &O, a: f32, t: f32) {
         r.reach(x, w, v3(sg(x), 0.5, 0.2), Hand::Sup(-60.0), 0.0, 0.0, 0.0);
     } else {
         r.idle(o, false);
-    }
-    if o.k == 6 {
-        for x in LR {
-            let h = r.stub(x, 0.0145);
-            let y = r.hips().y + 0.34;
-            r.lever(v3(h.x, y, 0.95), h);
-        }
-        return;
     }
     let from = match o.k {
         1 => v3(0.0, -0.62, 2.05),
@@ -327,6 +320,9 @@ pub fn triceps(r: &mut Rig, o: &O, a: f32, t: f32) {
 // ---------------------------------------------------------------- shoulders
 /// Overhead press. k: 0 normal, 1 behind the neck, 2 Arnold, 3 leg drive, 4 split jerk, 5 landmine, 6 Z/Cuban style, 7 kneeling
 pub fn press(r: &mut Rig, o: &O, a: f32, t: f32) {
+    if o.g == G::Machine {
+        return r.shoulder_press_machine(a);
+    }
     if o.k == 3 {
         let dip = (1.0 - ((t - 0.10) / 0.09).abs()).max(0.0);
         r.squat(dip * 0.24, 2.0, 0.15, 10.0, 0.0, 0.0);
@@ -423,7 +419,8 @@ pub fn press(r: &mut Rig, o: &O, a: f32, t: f32) {
 pub fn landmine(r: &mut Rig, h: V3) {
     let p = v3(0.0, h.y - (2.1f32.powi(2) - h.z * h.z).max(0.2).sqrt(), 0.05);
     let d = (h - p - V3::Z * 0.045).unit();
-    r.prop.tube(&[(p, 0.014), (p + d * 1.72, 0.014), (p + d * 1.73, 0.025), (h + d * 0.08, 0.025)], 10, STEEL);
+    let up = V3::X.off(d).unit();
+    r.gear.push(("bar", Xf::new(M3(d * 2.12, up, d.cross(up)), p + d * 1.06)));
     r.plate(p + d * 1.80, d, 0.17);
     r.gear.push(("landmine", Xf::new(M3::ID, v3(p.x, p.y, 0.0))));
     // the tube of the model points half way up along +y
@@ -435,6 +432,9 @@ pub fn landmine(r: &mut Rig, h: V3) {
 
 /// Raises. `k`: 0 side, 1 front, 2 scaption/Y, 3 side then front, 4 leaning away, 5 lying on the side, 6 machine side raise
 pub fn raise(r: &mut Rig, o: &O, a: f32, t: f32) {
+    if o.g == G::Machine {
+        return r.side_raise_machine(a);
+    }
     match o.k {
         4 => {
             r.body(0.0, 0.0, if o.side == 1 { 16.0 } else { -16.0 }, 0.0, 0.0);
@@ -479,7 +479,7 @@ pub fn raise(r: &mut Rig, o: &O, a: f32, t: f32) {
         let x = if o.side == 1 { R } else { L };
         let h = r.shoulder(x) + v3(sg(x) * 0.42, 0.0, -0.10);
         r.hold(x, h, V3::Z, 0.025, v3(0.0, 1.0, -0.5), 0.0, 0.0);
-        r.prop.rod(v3(h.x, h.y, 0.0), v3(h.x, h.y, 2.0), 0.025, FRAME);
+        r.upright(v3(h.x, h.y, 0.0));
     } else if o.k == 5 {
         let x = if o.side == 1 { R } else { L };
         super::lower::pillow(r, x);
@@ -508,6 +508,9 @@ pub fn raise(r: &mut Rig, o: &O, a: f32, t: f32) {
 
 /// Rear delts. k: 0 bent over, 1 chest on incline, 2 standing cables/band, 3 machine, 4 W/Y/T on incline
 pub fn rear_fly(r: &mut Rig, o: &O, a: f32, t: f32) {
+    if o.k == 3 && o.g == G::Machine {
+        return r.rear_machine(a);
+    }
     match o.k {
         0 => r.hinge(72.0, 20.0, 0.14),
         1 | 4 => {
@@ -568,13 +571,24 @@ pub fn rear_fly(r: &mut Rig, o: &O, a: f32, t: f32) {
 pub fn chest_pad(r: &mut Rig, pitch: f32) {
     r.solve();
     let m = M3::rot(V3::X, pitch - 90.0);
-    let c = r.hips().lerp(r.chest(), 0.55) + r.trunk * v3(0.0, -r.front - 0.04, 0.0);
-    r.pad(c, m * M3::rot(V3::X, 90.0), v3(0.14, 0.032, 0.34));
-    let y = c.y;
-    r.post(v3(0.0, y + 0.05, 0.0), c + v3(0.0, 0.0, -0.05));
-    r.prop.rod(v3(-0.24, y - 0.30, 0.03), v3(0.24, y - 0.30, 0.03), 0.028, FRAME);
-    r.prop.rod(v3(0.0, y - 0.30, 0.03), v3(0.0, y + 0.40, 0.03), 0.03, FRAME);
-    r.prop.rod(v3(-0.24, y + 0.40, 0.03), v3(0.24, y + 0.40, 0.03), 0.028, FRAME);
+    let _ = m;
+    // the adjustable bench, turned around: its back rest lies under the chest
+    let up = 90.0 - pitch;
+    let (name, deg) = match up {
+        d if d < 33.0 => ("inc25", 25.0),
+        d if d < 50.0 => ("inc42", 42.0),
+        d if d < 66.0 => ("inc58", 58.0),
+        _ => ("inc75", 75.0),
+    };
+    let d = v3(0.0, -up.to_radians().cos(), up.to_radians().sin());
+    let s = r.hips().lerp(r.chest(), 0.6) + r.trunk * v3(0.0, -r.front - 0.004, 0.0);
+    let seat = 0.45f32.min(s.z - 0.12);
+    let crease = s - d * ((s.z - seat) / d.z);
+    let turn = M3(-V3::X, -V3::Y, V3::Z);
+    let lean = M3::rot(V3::X, (deg - up) * 0.5);
+    r.gear.push((name, Xf::new(lean * turn * M3(V3::X, V3::Y, V3::Z * (seat / 0.47)), v3(0.0, crease.y, 0.0))));
+    let pad = M3(V3::X, d, V3::X.cross(d));
+    r.solid.push(super::settle::Solid::Slab(pad, crease + d * 0.42 - pad.2 * 0.05, v3(0.14, 0.42, 0.05), true));
 }
 
 pub fn upright_row(r: &mut Rig, o: &O, a: f32, _t: f32) {
@@ -707,7 +721,7 @@ pub fn rotate_shoulder(r: &mut Rig, o: &O, a: f32, _t: f32) {
             r.pulley(h, p);
         } else {
             r.band(&[h, p]);
-            r.prop.rod(v3(p.x, p.y, 0.0), v3(p.x, p.y, 1.6), 0.025, FRAME);
+            r.upright(p);
         }
     } else if o.g == G::Band {
         let (p, q) = (r.handle(L, 0.0145).0, r.handle(R, 0.0145).0);
@@ -766,7 +780,7 @@ pub fn circle(r: &mut Rig, o: &O, _a: f32, t: f32) {
             }
             r.solve();
             let (p, q) = (r.handle(L, 0.0145).0, r.handle(R, 0.0145).0);
-            r.prop.rod(p + (p - q).unit() * 0.1, q + (q - p).unit() * 0.1, 0.013, WOOD);
+            r.place("flexbar", p.lerp(q, 0.5), hang(p - q, -V3::Z), v3((p - q).len() + 0.2, 0.014, 0.014));
         }
         _ => {
             r.stand(0.13, 8.0);
@@ -871,6 +885,9 @@ pub fn bench_press(r: &mut Rig, o: &O, a: f32, t: f32) {
 
 /// Flyes lying on a bench (`k` 0), pec deck or seated machine (1), standing cables (2: `sup` -1 low to high, 0 level, 1 high to low), rings/TRX (3)
 pub fn fly(r: &mut Rig, o: &O, a: f32, t: f32) {
+    if o.k == 1 && o.g == G::Machine {
+        return r.fly_machine(a);
+    }
     match o.k {
         0 => {
             r.supine(0.44 + r.lie, o.inc, if o.inc > 20.0 { 0.46 } else { 0.32 });
@@ -939,7 +956,7 @@ pub fn fly(r: &mut Rig, o: &O, a: f32, t: f32) {
                 let p = v3(sg(x) * 1.20, r.chest().y + 0.28, pz);
                 if o.g == G::Band {
                     r.band(&[h, p]);
-                    r.post(v3(p.x, p.y, 0.0), p + V3::Z * 0.35);
+                    r.upright(p);
                 } else {
                     r.pulley(h, p);
                 }
@@ -953,6 +970,9 @@ pub fn fly(r: &mut Rig, o: &O, a: f32, t: f32) {
 pub fn chest_machine(r: &mut Rig, o: &O, a: f32, t: f32) {
     if o.k == 0 && o.inc > 0.0 && o.g == G::Machine {
         return r.incline_machine(a);
+    }
+    if o.k == 0 && o.g == G::Machine {
+        return r.chest_press_machine(a);
     }
     match o.k {
         0 => {
@@ -1027,6 +1047,9 @@ pub fn chest_machine(r: &mut Rig, o: &O, a: f32, t: f32) {
 
 /// Pullover: k 0 on a bench, 1 floor, 2 cable/straight arm standing, 3 machine
 pub fn pullover(r: &mut Rig, o: &O, a: f32, _t: f32) {
+    if o.k == 3 {
+        return r.pullover_machine(a);
+    }
     let bar = matches!(o.g, G::Bb | G::Ez);
     match o.k {
         1 => r.on_floor(0.50),
@@ -1091,34 +1114,14 @@ pub fn row(r: &mut Rig, o: &O, a: f32, t: f32) {
     if o.k == 8 && o.inc > 0.0 {
         return r.row_machine([a, a]);
     }
+    if o.k == 8 {
+        return r.sit_row_machine(a);
+    }
     let l = r.arm_len() * 0.985;
     let rad = if matches!(o.g, G::Db | G::Kb) { 0.0175 } else { 0.0145 };
     match o.k {
-        3 | 8 => {
-            let z = if o.k == 3 { 0.40 } else { r.seat_z() + 0.04 };
-            let lean = if o.k == 3 { mix(12.0, -8.0, a) } else { 2.0 };
-            r.body(lean, 0.0, 0.0, 0.0, -lean * 0.6);
-            r.hips_at(v3(0.0, 0.0, z));
-            for x in LR {
-                if o.k == 3 {
-                    let w = v3(sg(x) * 0.15, -(r.leg_at(32.0)), z - 0.10);
-                    r.leg_ik(x, w, V3::Z, Some(M3::rot(V3::X, -22.0)));
-                } else {
-                    r.plant(x, 0.17, r.thigh + 0.06, 0.0, 8.0, 0.0);
-                }
-            }
-            let y = r.hips().y;
-            r.pad(v3(0.0, y - 0.03, z - 0.13), M3::ID, v3(0.17, 0.24, 0.035));
-            r.post(v3(0.0, y, 0.0), v3(0.0, y, z - 0.16));
-            r.prop.rod(v3(0.0, y + 0.25, 0.03), v3(0.0, y - 1.25, 0.03), 0.032, FRAME);
-            if o.k == 3 {
-                let f = r.foot(L);
-                r.prop.cuboid(Xf::new(M3::rot(V3::X, -22.0), v3(0.0, f.y - 0.12, f.z + 0.02)), v3(0.27, 0.014, 0.14), 0.006, IRON);
-            } else {
-                let c = r.chest() + v3(0.0, -r.front - 0.045, -0.20);
-                r.pad(c, M3::ID, v3(0.13, 0.035, 0.17));
-                r.post(v3(0.0, c.y - 0.06, 0.03), c + v3(0.0, -0.04, 0.0));
-            }
+        3 => {
+            let out = r.row_station(mix(12.0, -8.0, a));
             for &x in o.sides() {
                 let a = o.eff(x, a, t);
                 let w = if o.w < 0.7 { 0.065 } else { 0.22 * o.w };
@@ -1128,16 +1131,22 @@ pub fn row(r: &mut Rig, o: &O, a: f32, t: f32) {
                 r.hold(x, far.lerp(near, a), ax, rad, r.dir(x, if o.sup.abs() < 30.0 || o.sup > 0.0 { 0.25 } else { 0.8 }, -0.8, -0.5), 0.0, 14.0 - 24.0 * a);
             }
             r.idle(o, false);
-            if o.k == 8 {
-                for &x in o.sides() {
-                    let h = r.stub(x, 0.0145);
-                    let hy = r.hips().y - 0.62;
-                    r.lever(v3(h.x, hy, if o.inc > 0.0 { 1.95 } else { 0.35 }), h);
+            let ends: Vec<V3> = o.sides().iter().map(|&x| r.stub(x, 0.0145)).collect();
+            if o.g == G::Band {
+                for e in ends {
+                    r.band(&[e, out]);
                 }
-                let y = r.hips().y - 1.15;
-                r.stack(y);
+            } else if ends.len() == 1 {
+                r.cable(ends[0], out);
             } else {
-                load(r, &O { k: if o.w < 0.7 { 11 } else { 0 }, ..*o }, v3(0.0, -1.75, 0.46), false);
+                let c = ends[0].lerp(ends[1], 0.5);
+                if o.w < 0.7 {
+                    // the V grip points along the cable
+                    r.gear.push(("v_grip", Xf::new(M3(V3::X, -V3::Z, V3::Y) * M3::rot(V3::X, 90.0), c)));
+                } else {
+                    r.cable_bar(ends[0], ends[1], out);
+                }
+                r.prop.tube(&[(c, 0.005), (out, 0.005)], 6, STEEL);
             }
         }
         4 => {
@@ -1185,7 +1194,8 @@ pub fn row(r: &mut Rig, o: &O, a: f32, t: f32) {
             let y = h.y + (2.0f32.powi(2) - (h.z - 0.05).powi(2)).max(0.1).sqrt();
             let p = v3(0.0, y, 0.05);
             let d = (h - p).unit();
-            r.prop.tube(&[(p, 0.014), (p + d * 1.75, 0.014), (p + d * 1.76, 0.025), (h - d * -0.22, 0.025)], 10, STEEL);
+            let up = V3::X.off(d).unit();
+            r.gear.push(("bar", Xf::new(M3(d * 2.2, up, d.cross(up)), p + d * 1.1)));
             r.plate(h + d * 0.12, d, 0.18);
             r.load.push((h, 0.3));
         }
@@ -1285,11 +1295,9 @@ pub fn pulldown(r: &mut Rig, o: &O, a: f32, t: f32) {
         _ => {
             let z = r.seat_z() + 0.08;
             r.sit(z, lean);
-            r.stool(z - 0.10);
-            let k = r.knee(L).lerp(r.knee(R), 0.5) + v3(0.0, 0.10, 0.10);
-            r.roller(k, V3::X, 0.26, 0.05);
-            r.post(v3(0.0, k.y - 0.14, 0.0), v3(0.0, k.y - 0.14, k.z + 0.02));
-            r.prop.rod(v3(0.0, k.y - 0.14, k.z), k, 0.02, FRAME);
+            if o.g == G::Band {
+                r.stool(z - 0.10);
+            }
         }
     }
     let l = r.arm_len() * 0.985;
@@ -1305,12 +1313,20 @@ pub fn pulldown(r: &mut Rig, o: &O, a: f32, t: f32) {
         r.hold(x, hi.lerp(lo, a), ax, 0.0145, r.dir(x, if close { 0.3 } else { 0.8 }, if close { 0.5 } else { 0.1 }, -1.0), 12.0 * (1.0 - a), 0.0);
     }
     r.idle(o, true);
-    if o.k == 4 || o.g == G::Machine {
-        for &x in o.sides() {
-            let h = r.stub(x, 0.0145);
-            let c = r.chest();
-            r.lever(v3(h.x, c.y - 0.75, 1.95), h);
-            r.prop.rod(v3(h.x, c.y - 0.75, 0.0), v3(h.x, c.y - 0.75, 1.95), 0.026, FRAME);
+    let station = matches!(o.k, 0 | 3 | 4) && o.g != G::Band;
+    if station {
+        let top = r.lat_station();
+        let ends: Vec<V3> = o.sides().iter().map(|&x| r.stub(x, 0.0145)).collect();
+        if ends.len() == 1 {
+            r.cable(ends[0], top);
+        } else {
+            let m = ends[0].lerp(ends[1], 0.5);
+            if close {
+                r.cable_bar(ends[0], ends[1], top);
+            } else {
+                r.gear.push(("lat_bar", Xf::new(M3::ID, m)));
+            }
+            r.prop.tube(&[(m, 0.005), (top, 0.005)], 6, STEEL);
         }
     } else if o.g == G::Band {
         let ends: Vec<V3> = o.sides().iter().map(|&x| r.stub(x, 0.0145)).collect();
@@ -1326,7 +1342,7 @@ pub fn pulldown(r: &mut Rig, o: &O, a: f32, t: f32) {
         if ends.len() == 2 && !close {
             r.gear.push(("lat_bar", Xf::new(M3::ID, m)));
         } else if ends.len() == 2 {
-            r.prop.rod(ends[0], ends[1], 0.014, STEEL);
+            r.cable_bar(ends[0], ends[1], m + V3::Z);
         } else {
             r.stub(o.sides()[0], 0.0145);
         }
@@ -1378,6 +1394,7 @@ pub fn pullup(r: &mut Rig, o: &O, a: f32, t: f32) {
     }
     r.idle(o, false);
     match o.k {
+        7 if o.g != G::Band => {}
         4 => {
             for x in LR {
                 let h = r.handle(x, 0.0145).0;
@@ -1386,15 +1403,18 @@ pub fn pullup(r: &mut Rig, o: &O, a: f32, t: f32) {
             }
         }
         _ if o.sup.abs() < 30.0 => {
-            r.high_bar(v3(0.0, 0.12, z), 0.62);
+            // two handles hang from the bar
+            r.high_bar(v3(0.0, 0.0, z + 0.185), 0.72);
             for x in LR {
-                r.prop.rod(v3(sg(x) * w, 0.12, z), v3(sg(x) * w, -0.14, z), 0.0155, STEEL);
+                r.gear.push(("handle", Xf::new(M3(V3::Y, -V3::X, V3::Z), v3(sg(x) * w, 0.0, z))));
+                r.bars.push((v3(sg(x) * w, -0.06, z), v3(sg(x) * w, 0.06, z), 0.0145));
             }
         }
         // fingertips on the lower edge of a board on the wall
         _ if o.sup == -91.0 => {
             r.place("hangboard", v3(0.0, -0.02, z + 0.045), M3::ID, v3(0.72, 0.72, 0.72));
-            r.prop.cuboid(Xf::new(M3::ID, v3(0.0, -0.06, z + 0.06)), v3(0.46, 0.012, 0.16), 0.004, FRAME);
+            // the board is screwed to the front of the rack
+            r.gear.push(("pull_rack", Xf::new(M3(V3::X * -1.4, -V3::Y, V3::Z * (z + 0.06)), v3(0.0, -0.075, z + 0.06))));
         }
         _ => r.high_bar(v3(0.0, 0.0, z), 0.72),
     }
@@ -1407,9 +1427,9 @@ pub fn pullup(r: &mut Rig, o: &O, a: f32, t: f32) {
         if o.g == G::Band {
             r.band(&[v3(0.02, 0.0, z), k + v3(0.05, 0.02, -0.06), k + v3(-0.05, 0.02, -0.06), v3(-0.02, 0.0, z)]);
         } else {
-            r.pad(k + v3(0.0, 0.06, -0.09), M3::ID, v3(0.19, 0.17, 0.035));
-            r.lever(v3(0.0, 0.72, k.z - 0.12), k + v3(0.0, 0.16, -0.12));
-            r.stack(0.85);
+            let h = r.handle(L, 0.0145).0;
+            let _ = k;
+            r.assist(h, true);
         }
     }
     if o.heavy {
@@ -1417,14 +1437,8 @@ pub fn pullup(r: &mut Rig, o: &O, a: f32, t: f32) {
     }
 }
 pub fn ring(r: &mut Rig, h: V3, along: V3) {
-    let n = 18;
-    let p: Vec<(V3, f32)> = (0..=n)
-        .map(|i| {
-            let (s, c) = (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
-            (h + V3::Z * 0.11 + along * (s * 0.11) - V3::Z * (c * 0.11), 0.014)
-        })
-        .collect();
-    r.prop.tube(&p, 8, WOOD);
+    let d = along.unit();
+    r.gear.push(("rings", Xf::new(M3(d, V3::Z.cross(d), V3::Z), h)));
 }
 
 /// Dips. k: 0 parallel bars, 1 bench behind, 2 rings, 3 machine, 4 hold at the top, 5 floor
@@ -1488,15 +1502,12 @@ pub fn dip(r: &mut Rig, o: &O, a: f32, _t: f32) {
                 }
             } else if o.k == 6 {
                 r.high_bar(v3(0.0, 0.0, z), 0.7);
-            } else {
+            } else if o.side != 7 && o.g != G::Machine {
                 r.parallel_bars(0.0, z, half);
             }
             if o.side == 7 || o.g == G::Machine {
-                r.solve();
-                let k = r.knee(L).lerp(r.knee(R), 0.5);
-                r.pad(k + v3(0.0, 0.06, -0.09), M3::ID, v3(0.17, 0.16, 0.035));
-                r.lever(v3(0.0, 0.72, k.z - 0.12), k + v3(0.0, 0.16, -0.12));
-                r.stack(0.85);
+                let h = r.handle(L, 0.0175).0;
+                r.assist(h, false);
             }
             if o.heavy {
                 r.dip_belt();

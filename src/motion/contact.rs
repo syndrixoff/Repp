@@ -305,3 +305,126 @@ impl Studio {
         Some(out)
     }
 }
+
+/// Points on a mesh, close enough together to find what touches it.
+fn surface(pos: &[V3], tris: &[[usize; 3]], out: &mut Vec<V3>) {
+    for t in tris {
+        let (a, b, c) = (pos[t[0]], pos[t[1]], pos[t[2]]);
+        let n = ((b - a).len().max((c - a).len()).max((c - b).len()) / 0.02).ceil().clamp(1.0, 120.0) as usize;
+        for i in 0..=n {
+            for j in 0..=n - i {
+                out.push(a + (b - a) * (i as f32 / n as f32) + (c - a) * (j as f32 / n as f32));
+            }
+        }
+    }
+}
+impl Studio {
+    /// Parts of the equipment that hang in the air: not joined to anything that stands on the floor, and
+    /// (except on machines) not held or worn either.
+    pub fn loose(&mut self, id: usize, female: bool, s: &Spec, drawn: bool) -> Option<Vec<String>> {
+        self.prepare(id, female, s);
+        let fig = if female { self.female.as_ref()? } else { self.male.as_ref()? };
+        let len = self.len(s);
+        let r = self.posed(fig, (id, female), s, &beat(s, 0.3 * len, len))?;
+        let mut parts: Vec<(String, Vec<V3>)> = Vec::new();
+        // drawn shapes: one part per connected piece
+        let m = &r.prop;
+        let mut up: Vec<usize> = (0..m.pos.len()).collect();
+        fn root(up: &mut [usize], mut i: usize) -> usize {
+            while up[i] != i {
+                up[i] = up[up[i]];
+                i = up[i];
+            }
+            i
+        }
+        // corners with their own normals share a place
+        let mut same: HashMap<[i32; 3], usize> = HashMap::new();
+        for (i, p) in m.pos.iter().enumerate() {
+            let k = [p.x, p.y, p.z].map(|v| (v * 1e4).round() as i32);
+            let j = *same.entry(k).or_insert(i);
+            let (a, b) = (root(&mut up, i), root(&mut up, j));
+            up[a] = b;
+        }
+        for t in m.tris.chunks_exact(3) {
+            let a = root(&mut up, t[0] as usize);
+            for k in 1..3 {
+                let b = root(&mut up, t[k] as usize);
+                up[b] = a;
+            }
+        }
+        let mut piece: std::collections::BTreeMap<usize, Vec<[usize; 3]>> = Default::default();
+        for t in m.tris.chunks_exact(3) {
+            let a = root(&mut up, t[0] as usize);
+            piece.entry(a).or_default().push([t[0] as usize, t[1] as usize, t[2] as usize]);
+        }
+        for t in piece.values() {
+            let mut v = Vec::new();
+            surface(&m.pos, t, &mut v);
+            parts.push(("drawn".into(), v));
+        }
+        for (n, x) in &r.gear {
+            if let Some((_, m)) = self.gear.iter().find(|g| g.0 == *n) {
+                let pos: Vec<V3> = m.pos.iter().map(|p| x.at(*p)).collect();
+                let t: Vec<[usize; 3]> = m.tris.chunks_exact(3).map(|t| [t[0] as usize, t[1] as usize, t[2] as usize]).collect();
+                let mut v = Vec::new();
+                surface(&pos, &t, &mut v);
+                parts.push((n.to_string(), v));
+            }
+        }
+        if drawn {
+            // shapes made in code instead of models: middle and size; cables, bands and straps are thin and do not count
+            return Some(parts.iter().filter(|p| p.0 == "drawn").filter_map(|(_, v)| {
+                let (mut lo, mut hi) = (v3(9.0, 9.0, 9.0), v3(-9.0, -9.0, -9.0));
+                for p in v {
+                    lo = v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+                    hi = v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+                }
+                // thickness from the spread across the longest direction
+                let c = v.iter().fold(V3::ZERO, |a, b| a + *b) * (1.0 / v.len().max(1) as f32);
+                let far = v.iter().copied().max_by(|a, b| (*a - c).len().total_cmp(&(*b - c).len()))?;
+                let ax = (far - c).unit();
+                let thick = v.iter().map(|p| { let d = *p - c; (d - ax * d.dot(ax)).len() }).fold(0.0f32, f32::max);
+                let (m, q) = ((lo + hi) * 0.5, hi - lo);
+                (thick > 0.0135).then(|| format!("{:.2},{:.2},{:.2}/{:.2}x{:.2}x{:.2}", m.x, m.y, m.z, q.x, q.y, q.z))
+            }).collect());
+        }
+        const CELL: f32 = 0.03;
+        let key = |p: &V3| [p.x, p.y, p.z].map(|v| (v / CELL).floor() as i32);
+        let mut cells: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
+        for (i, p) in parts.iter().enumerate() {
+            for q in &p.1 {
+                let c = cells.entry(key(q)).or_default();
+                if c.last() != Some(&i) {
+                    c.push(i);
+                }
+            }
+        }
+        let machine = format!("{:?}", s.o.g) == "Machine";
+        let body = r.body_balls();
+        let held = |p: &[V3]| p.iter().any(|q| body.iter().any(|(c, rad)| (*q - *c).len() < rad + 0.05) || (0..2).any(|x| (*q - r.handle(x, 0.0145).0).len() < 0.06));
+        let mut ok: Vec<bool> = parts.iter().map(|p| p.1.iter().any(|q| q.z < 0.035) || (!machine && held(&p.1))).collect();
+        loop {
+            let mut more = false;
+            for i in 0..parts.len() {
+                if ok[i] {
+                    continue;
+                }
+                let near = parts[i].1.iter().any(|q| {
+                    let k = key(q);
+                    (-1..=1).any(|a| (-1..=1).any(|b| (-1..=1).any(|c| cells.get(&[k[0] + a, k[1] + b, k[2] + c]).is_some_and(|v| v.iter().any(|&j| ok[j])))))
+                });
+                if near {
+                    ok[i] = true;
+                    more = true;
+                }
+            }
+            if !more {
+                break;
+            }
+        }
+        Some(parts.iter().zip(&ok).filter(|p| !p.1).map(|((n, v), _)| {
+            let c = v.iter().fold(V3::ZERO, |a, b| a + *b) * (1.0 / v.len().max(1) as f32);
+            format!("{n}@{:.2},{:.2},{:.2}", c.x, c.y, c.z)
+        }).collect())
+    }
+}

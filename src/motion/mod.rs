@@ -5,7 +5,9 @@ mod floor;
 mod contact;
 pub use contact::PARTS;
 mod gear;
+mod cardio;
 mod machine;
+mod stations;
 mod settle;
 mod lower;
 mod rig;
@@ -122,6 +124,8 @@ pub struct Studio {
     gear: Vec<(String, Mesh)>,
     /// Draws the equipment without the body (equipment sheets).
     pub gear_only: bool,
+    /// Draws the body alone in test colours: skin green, clothes blue, working muscles red (the `sheet spots` check).
+    pub probe: bool,
     tuned: Option<Tuned>,
     frames: HashMap<(usize, bool), (V3, f32)>,
     shifts: HashMap<(usize, bool), Vec<f32>>,
@@ -194,6 +198,7 @@ impl Studio {
                 })
                 .unwrap_or_default(),
             gear_only: false,
+            probe: false,
             tuned: load("tuned.mot").and_then(|b| parse_tuned(&b)),
             frames: HashMap::new(),
             shifts: HashMap::new(),
@@ -256,6 +261,11 @@ impl Studio {
             }
         }
         r.solve();
+        if s.o.g == base::G::Smith && !r.gear.iter().any(|g| g.0 == "smith") {
+            if let Some(y) = r.gear.iter().find(|g| g.0 == "bar").map(|g| g.1.t.y) {
+                r.smith(y);
+            }
+        }
         r.settle();
     }
 
@@ -302,6 +312,7 @@ impl Studio {
         let len = self.len(s);
         let mut shifts = Vec::new();
         let mut machine = false;
+        let (mut glo, mut ghi) = (v3(9.0, 9.0, 9.0), v3(-9.0, -9.0, -9.0));
         let (mut lo, mut hi) = (v3(9.0, 9.0, 9.0), v3(-9.0, -9.0, -9.0));
         {
             let Some(fig) = (if female { &self.female } else { &self.male }) else { return };
@@ -319,12 +330,40 @@ impl Studio {
                     }
                 }
                 shifts.push(r.shift);
-                machine |= r.gear.iter().any(|g| g.0.ends_with("_arm") && g.0 != "landmine_arm");
+                // the column or rack that a cable or band comes from stays in sight
+                let c = r.hips();
+                for (n, x) in &r.gear {
+                    if matches!(*n, "pulley" | "pull_rack") {
+                        let q = c.lerp(x.t, 0.82);
+                        lo = v3(lo.x.min(q.x), lo.y.min(q.y), lo.z);
+                        hi = v3(hi.x.max(q.x), hi.y.max(q.y), hi.z);
+                    }
+                }
+                // a machine is shown whole
+                const OTHER: [&str; 9] = ["column", "pulley", "pull_rack", "bar", "landmine_arm", "ski", "bench", "dips", "sled"];
+                for (n, x) in r.gear.iter().filter(|g| !OTHER.contains(&g.0)) {
+                    let Some((_, m)) = self.gear.iter().find(|g| g.0 == *n) else { continue };
+                    let (mut a, mut b) = (v3(9.0, 9.0, 9.0), v3(-9.0, -9.0, -9.0));
+                    for p in m.pos.iter().step_by(7).map(|p| x.at(*p)) {
+                        a = v3(a.x.min(p.x), a.y.min(p.y), a.z.min(p.z));
+                        b = v3(b.x.max(p.x), b.y.max(p.y), b.z.max(p.z));
+                    }
+                    if (b - a).len() > 1.45 {
+                        machine = true;
+                        (glo, ghi) = (v3(glo.x.min(a.x), glo.y.min(a.y), glo.z.min(a.z)), v3(ghi.x.max(b.x), ghi.y.max(b.y), ghi.z.max(b.z)));
+                    }
+                }
                 for p in r.landmarks() {
                     lo = v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
                     hi = v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
                 }
             }
+        }
+        if machine {
+            // ends that stick out far may leave the picture a little
+            let k = 0.12;
+            let (a, b) = (glo.lerp(ghi, k), ghi.lerp(glo, k));
+            (lo, hi) = (v3(lo.x.min(a.x), lo.y.min(a.y), lo.z.min(a.z)), v3(hi.x.max(b.x), hi.y.max(b.y), hi.z.max(b.z)));
         }
         if lo.z < 0.6 {
             lo.z = lo.z.min(0.0);
@@ -336,7 +375,7 @@ impl Studio {
         }
         let c = lo.lerp(hi, 0.5);
         let d = hi - lo;
-        let size = (d.x * d.x + d.y * d.y).sqrt().max(d.z).max(1.05) * if machine { 1.34 } else { 1.0 };
+        let size = (d.x * d.x + d.y * d.y).sqrt().max(d.z).max(1.05) * if machine { 1.08 } else { 1.0 };
         self.frames.insert(key, (c, size));
     }
 
@@ -372,11 +411,17 @@ impl Studio {
         c.floor(0.0);
         let mut style = style(s, female, yaw);
         style.lift = Some((r.head_bone(), 0.8));
+        if self.probe {
+            style = SkinStyle { skin: [0.0, 1.0, 0.0], cloth: [0.0, 0.0, 3.0], hot: [1.0, 0.0, 0.0], warm: [1.0, 0.0, 0.0], lift: None, ..style };
+        }
         if !self.gear_only {
             let press = settle::Press::new(&r);
             for p in &fig.parts {
                 c.skinned_around(p, lod, &r.xf, &style, &|q| press.at(q));
             }
+        }
+        if self.probe {
+            return Some(c.finish());
         }
         c.mesh(&r.prop, Xf::ID, 1.15);
         for (n, x) in &r.gear {
@@ -532,6 +577,15 @@ fn style(s: &Spec, female: bool, yaw: f32) -> SkinStyle {
             st.secondary[t] = st.secondary[t].max(st.secondary[a].max(st.primary[a]).min(st.secondary[b].max(st.primary[b])));
         }
     }
+    // pulling back with the rear shoulder also works the muscles on the shoulder blade
+    for off in [0, 64] {
+        let lit = |n: &str| st.primary[at(n) + off].max(st.secondary[at(n) + off]);
+        if lit("delt_rear").min(lit("trap_mid").max(lit("rhomboids")).max(lit("lats"))) > 0.0 {
+            for n in ["infraspinatus", "teres"] {
+                st.secondary[at(n) + off] = 1.0;
+            }
+        }
+    }
     // the hip crease lights up only when the thigh is lifted or that muscle is stretched, not when the knee extends
     let lifts = |l: &str| l.contains("rectus_femoris");
     let other = ["vastus", "trap_upper", "lats", "glute_med", "delt_side"].iter().any(|m| s.main.contains(m)) || s.helps.contains("vastus") || s.helps.contains("delt_side");
@@ -584,7 +638,9 @@ pub fn spec_for(id: usize, name: &str, equipment: &str, muscle: &str) -> Spec {
     // seen from the side where the weight stack does not stand in the way
     s.yaw = match id {
         12 | 329 => 305.0,
-        211 => 300.0,
+        16 | 89 => 300.0,
+        393 => 285.0,
+        211 | 13 | 63 | 333 => 300.0,
         14 | 865 => 100.0,
         301 => 318.0,
         316 => 25.0,
