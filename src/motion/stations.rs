@@ -37,7 +37,7 @@ impl Rig<'_> {
         self.part("row_seat", M3::ID, V3::ZERO);
         self.body(lean, 0.0, 0.0, 0.0, -lean * 0.6);
         let z = 0.44 + 0.090;
-        let ankle = yz(-0.115, 0.375);
+        let ankle = yz(-0.060, 0.40);
         let d = self.leg_at(34.0);
         self.hips_at(yz(ankle.y + (d * d - (z - ankle.z).powi(2)).sqrt(), z));
         for x in LR {
