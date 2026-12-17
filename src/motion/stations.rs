@@ -27,8 +27,9 @@ impl Rig<'_> {
         self.solve();
         let h = self.hips();
         let k = (h.z - 0.09) / 0.44;
-        let y = h.y - 0.42;
-        self.part("lat_seat", M3(V3::X, V3::Y, V3::Z * k), yz(y, 0.0));
+        let y = h.y - 0.42 + (0.03);
+        self.part("lat_seat", M3(V3::X, V3::Y, V3::Z * k), yz(y, -0.065));
+        self.part("lat_seat_arm", M3(V3::X, V3::Y, V3::Z * k), yz(y, 0.55 * k - 0.08));
         yz(y + 0.335, 1.99 * k)
     }
     /// Seated cable row: sits on the long seat, feet on the plates; returns where the cable comes out.
@@ -301,7 +302,7 @@ impl Rig<'_> {
     }
     /// A Smith machine whose bar is at height `z` over `y`.
     pub fn smith(&mut self, y: f32) {
-        self.part("smith", M3::ID, yz(y, 0.0));
+        self.part("smith", M3::ID, yz(y, -0.065));
     }
     /// Something to hold on to: the bar of a Smith machine set at the height of the hands.
     pub fn rail(&mut self, h: V3) {

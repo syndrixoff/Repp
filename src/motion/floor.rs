@@ -1492,7 +1492,7 @@ pub fn pose(r: &mut Rig, s: S, o: &O, a: f32, t: f32) {
             let k = if s == KneelWrist { -0.35 } else { -wave };
             r.all_fours(mix(-24.0, 40.0, 0.5 + 0.5 * k), mix(-26.0, 34.0, 0.5 + 0.5 * k));
             let h = r.hips();
-            let p = 84.0 + 12.0 * -k;
+            let p = 62.0 + 12.0 * -k;
             r.body(p, mix(-24.0, 40.0, 0.5 + 0.5 * k), 0.0, 0.0, mix(-26.0, 30.0, 0.5 + 0.5 * k));
             r.hips_at(h);
             for x in LR {
