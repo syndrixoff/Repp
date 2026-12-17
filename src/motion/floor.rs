@@ -711,7 +711,7 @@ pub fn twist(r: &mut Rig, o: &O, a: f32, t: f32) {
                 G::Plate => r.plate(c, r.trunk * V3::Y, 0.15),
                 G::Kb => r.gear.push(("kettlebell", Xf::new(r.trunk, c + r.trunk * V3::Z * 0.08))),
                 G::Db => r.gear.push(("dumbbell", Xf::new(r.trunk, c))),
-                G::Bb => r.ball_at(c, 0.12, BALL),
+                G::Bb => r.hold_ball(c, 0.12),
                 _ => {}
             }
             r.mat(-0.95, 0.6);
@@ -819,7 +819,7 @@ pub fn twist(r: &mut Rig, o: &O, a: f32, t: f32) {
                     r.band(&[c, p]);
                     r.prop.rod(v3(p.x, p.y, 0.0), v3(p.x, p.y, 2.1), 0.03, FRAME);
                 }
-                G::Bb => r.ball_at(c + r.trunk * v3(0.0, -0.10, 0.0), 0.14, BALL),
+                G::Bb => r.hold_ball(c + r.trunk * v3(0.0, -0.06, 0.0), 0.14),
                 G::Plate => r.plate(c, r.trunk * V3::Y, 0.15),
                 G::Db => r.gear.push(("dumbbell", Xf::new(M3::ID, c))),
                 _ => {}
@@ -866,23 +866,7 @@ pub fn back_ext(r: &mut Rig, o: &O, a: f32, t: f32) {
                 r.arms_crossed();
             }
         }
-        4 => {
-            let z = r.seat_z() + 0.07;
-            r.sit(z, 0.0);
-            let h = r.hips();
-            r.stool(z - 0.10);
-            r.body(mix(40.0, -14.0, a), mix(16.0, 0.0, a), 0.0, 0.0, -4.0);
-            r.hips_at(h);
-            for x in LR {
-                r.plant(x, 0.15, r.thigh + 0.07, 0.0, 6.0, 0.0);
-            }
-            r.arms_crossed();
-            let c = r.chest() + r.trunk * v3(0.0, r.back + 0.05, -0.02);
-            r.roller(c, V3::X, 0.20, 0.06);
-            r.lever(h + v3(0.28, 0.05, -0.05), c + V3::X * 0.28);
-            r.prop.rod(c, c + V3::X * 0.28, 0.018, STEEL);
-            r.stack(h.y + 0.75);
-        }
+        4 => r.back_machine(mix(38.0, -16.0, a), mix(16.0, 0.0, a)),
         _ => {
             let bench = o.g == G::Machine;
             let z = r.front + if bench { 0.46 } else { 0.0 };
@@ -1047,11 +1031,13 @@ pub fn gait(r: &mut Rig, o: &O, _a: f32, t: f32) {
                 }
                 3 => {
                     for x in LR {
-                        let q = r.at_chest(x, 0.10, r.front + 0.16, -0.12);
-                        r.reach(x, q, r.dir(x, 0.7, 0.1, -1.0), Hand::Sup(20.0), 0.0, 8.0, 0.0);
+                        // palms under the bag
+                        let c = r.chest() + v3(0.0, -r.front - 0.15, -0.14);
+                        r.palm(x, c + v3(sg(x) * 0.15, -0.02, -0.135), v3(-sg(x) * 0.5, -1.0, 0.25), v3(0.0, -0.15, -1.0), v3(sg(x) * 0.7, 0.6, -1.0));
                     }
-                    let c = r.chest() + v3(0.0, -r.front - 0.10, -0.12);
-                    r.prop.tube(&[(c - V3::X * 0.30, 0.07), (c - V3::X * 0.26, 0.12), (c + V3::X * 0.26, 0.12), (c + V3::X * 0.30, 0.07)], 16, [120, 104, 78]);
+                    let c = r.chest() + v3(0.0, -r.front - 0.15, -0.14);
+                    r.solid.push(super::settle::Solid::Rod(c - V3::X * 0.28, c + V3::X * 0.28, 0.135));
+                    r.place("sandbag", c, M3::ID, v3(0.62, 0.62, 0.62));
                 }
                 _ => r.hang_load(&o2),
             }
@@ -1148,7 +1134,9 @@ pub fn jump(r: &mut Rig, o: &O, _a: f32, t: f32) {
                     .collect();
                 r.prop.tube(&pts, 6, BAND);
                 for x in LR {
-                    r.stub(x, 0.0145);
+                    let (c, a, _) = r.handle(x, 0.0145);
+                    let a = if a.x * c.x > 0.0 { a } else { -a };
+                    r.place("rope_grip", c + a * 0.015, M3(a, a.cross(V3::Y).cross(a).unit(), a.cross(V3::Y).unit()), v3(1.0, 1.4, 1.4));
                 }
             }
         }
@@ -1561,7 +1549,7 @@ pub fn ball(r: &mut Rig, o: &O, _a: f32, t: f32) {
         let dir = (w - r.elbow(L).lerp(r.elbow(R), 0.5)).unit();
         let h = w + dir * 0.10;
         let c = if held { v3(h.x, h.y, h.z.max(0.13)) } else { v3(h.x, r.hips().y - 0.45, 0.13) };
-        r.ball_at(c, 0.13, BALL);
+        if held { r.hold_ball(c, 0.13) } else { r.ball_at(c, 0.13, BALL) }
     } else {
         let d = if t < 0.35 { ease(t / 0.3) } else { 1.0 - ease((t - 0.35) / 0.16) };
         r.squat(d, 22.0, 0.19, 18.0, 0.03, 0.0);
@@ -1575,7 +1563,7 @@ pub fn ball(r: &mut Rig, o: &O, _a: f32, t: f32) {
         let fly = ((t - 0.54) / 0.26).clamp(0.0, 1.0);
         let top = v3(0.0, w.y - 0.55, 2.75);
         let c = if fly <= 0.0 || fly >= 1.0 { w } else { w.lerp(top, (fly * PI).sin()) };
-        r.ball_at(c, 0.15, BALL);
+        if fly <= 0.0 || fly >= 1.0 { r.hold_ball(c, 0.15) } else { r.ball_at(c, 0.15, BALL) }
         let y = r.hips().y - 1.10;
         r.wall(y);
     }

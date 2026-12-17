@@ -20,6 +20,19 @@ fn main() {
         println!("checked {} x2, flagged {bad}, fallback {}", ex.len(), repp_min::motion::catalog::FALLBACK.load(std::sync::atomic::Ordering::Relaxed));
         return;
     }
+    if a[0] == "touch" {
+        // sheet touch [id ...]: depth in millimetres of every part of the body inside the equipment, and hand distance
+        let mut grids = Default::default();
+        for e in ex.iter().filter(|e| a.len() == 1 || a[1..].iter().any(|i| i.parse() == Ok(e.id))) {
+            let s = spec_for(e.id, &e.name, &e.equipment, &e.primary_muscle);
+            for f in [false, true] {
+                let Some(q) = st.touch(&mut grids, e.id, f, &s) else { continue };
+                let d: Vec<String> = q.deep.iter().zip(repp_min::motion::PARTS).filter(|d| d.0 .0 > 0.004).map(|(d, n)| format!("{n}:{:.0}:{}@{:.2}", d.0 * 1000.0, d.1, d.2)).collect();
+                println!("{}\t{}\t{}\t{:.0}\t{:.0}\t{:.0}:{}\t{}", e.id, e.name, if f { "f" } else { "m" }, q.hand[0] * 1000.0, q.hand[1] * 1000.0, q.floor.0 * 1000.0, repp_min::motion::PARTS[q.floor.1], d.join(" "));
+            }
+        }
+        return;
+    }
     if a[0] == "signals" {
         use repp_min::{models::TrackingType as T, motion::catalog::Time};
         for e in &ex {

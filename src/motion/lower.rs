@@ -261,8 +261,12 @@ pub fn squat(r: &mut Rig, o: &O, a: f32, t: f32) {
 /// Balance dome, flat side up when `flip`.
 pub fn dome(r: &mut Rig, y: f32, flip: bool) {
     let m = if flip { M3::rot(V3::X, 180.0) } else { M3::ID };
-    r.prop.ball(Xf::new(m, v3(0.0, y, if flip { 0.2 } else { 0.0 })), v3(0.31, 0.31, 0.19), 0.0, 24, BALL);
-    r.prop.tube(&[(v3(0.0, y, if flip { 0.19 } else { 0.0 }), 0.32), (v3(0.0, y, if flip { 0.21 } else { 0.02 }), 0.32)], 24, IRON);
+    if flip {
+        r.solid.push(super::settle::Solid::Slab(M3::ID, v3(0.0, y, 0.105), v3(0.30, 0.30, 0.105), true));
+    } else {
+        r.solid.push(super::settle::Solid::Ball(v3(0.0, y, 0.2 - 0.356), 0.356));
+    }
+    r.place("dome", v3(0.0, y, if flip { 0.21 } else { 0.0 }), m, v3(0.32, 0.32, 0.20));
 }
 
 /// One-legged squats. k: 0 pistol, 1 shrimp, 2 to a box, 3 with support, 4 TRX
@@ -736,7 +740,7 @@ pub fn bridge(r: &mut Rig, o: &O, a: f32, t: f32) {
                 r.prop.rod(front - V3::X * 0.42, front + V3::X * 0.42, 0.016, STEEL);
             } else {
                 r.barbell(front, V3::X, 2.1, 0.225);
-                r.roller(front, V3::X, 0.17, 0.035);
+                r.bar_pad(front, V3::X);
                 if o.g == G::Smith {
                     r.smith_rails(front.y);
                 }
@@ -761,8 +765,9 @@ pub fn bridge(r: &mut Rig, o: &O, a: f32, t: f32) {
         _ => {
             for x in LR {
                 if bench {
-                    let p = r.at_chest(x, 0.46, -0.02, -0.06);
-                    r.reach(x, p, v3(sg(x), 0.3, -0.6), Hand::Sup(-60.0), 0.0, 0.0, 0.0);
+                    // hands on the front of the hips, upper arms free of the bench
+                    let h = r.hips() + r.pelvis * v3(sg(x) * 0.12, -r.front - 0.035, 0.05);
+                    r.reach(x, h, r.dir(x, 1.0, -0.15, -0.3), Hand::Sup(-70.0), 0.0, 10.0, 0.0);
                 } else {
                     let sh = r.shoulder(x);
                     let p = v3(sg(x) * 0.30, sh.y - (r.uarm + r.farm) * 0.95, 0.035);
@@ -779,7 +784,11 @@ pub fn bridge(r: &mut Rig, o: &O, a: f32, t: f32) {
 /// Leg machine and band work. k: 0 leg press, 1 leg extension, 2 lying curl, 3 seated curl, 4 standing curl, 5 ball/slider curl, 6 Nordic, 7 glute-ham,
 /// 8 calf press, 9 horizontal press, 10 terminal knee extension, 11 quad set
 pub fn legs(r: &mut Rig, o: &O, a: f32, t: f32) {
+    let bend = |from: f32, to: f32| [L, R].map(|x| if o.sides().contains(&x) { mix(from, to, o.eff(x, a, t)) } else { from });
     match o.k {
+        1 if o.g == G::Machine => r.leg_extension(o, bend(94.0, 8.0)),
+        2 if o.g == G::Machine => r.leg_curl(o, bend(6.0, 108.0)),
+        9 if o.g == G::Machine => r.seat_press(o, a),
         0 | 8 | 9 => {
             let rec = if o.k == 9 { -22.0 } else { -38.0 };
             r.body(rec, 8.0, 0.0, 0.0, 10.0);
@@ -935,6 +944,11 @@ pub fn legs(r: &mut Rig, o: &O, a: f32, t: f32) {
                 }
             } else if ball {
                 r.ball_at(v3(0.0, f.y + 0.02, 0.27), 0.27, BALL);
+            } else {
+                for &x in o.sides() {
+                    let p = r.foot(x);
+                    r.place("slider", v3(p.x, p.y, 0.008), M3::ID, v3(0.09, 0.09, 0.014));
+                }
             }
             r.mat(-1.2, 0.8);
         }
@@ -1157,7 +1171,7 @@ pub fn hip(r: &mut Rig, o: &O, a: f32, t: f32) {
             }
             let h = r.hips();
             if o.g == G::Band {
-                r.stool(z - 0.10);
+                r.seat_bench(z - 0.10);
                 r.loop_band(-0.12);
                 for s in LR {
                     r.hand_on_hip(s);
@@ -1174,7 +1188,8 @@ pub fn hip(r: &mut Rig, o: &O, a: f32, t: f32) {
             }
             side_handles(r, h);
         }
-        10 | 13 => {
+        13 => r.reverse_hyper(a),
+        10 => {
             let z = if o.k == 13 { 0.92 } else { r.front };
             r.prone(z, 0.0);
             for s in LR {

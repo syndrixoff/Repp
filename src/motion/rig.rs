@@ -38,6 +38,7 @@ struct LegIx {
     shank: [usize; 2],
     foot: usize,
     toe: usize,
+    toes: [usize; 3],
 }
 struct Ix {
     spine: [usize; 5],
@@ -89,7 +90,22 @@ pub struct Rig<'f> {
     /// Coloured props made for this frame and ready-made ones by name.
     pub prop: Mesh,
     pub gear: Vec<(&'static str, Xf)>,
+    /// Closed hands with a short handle: place and direction of the grip. A cable or strap that starts there gets a real handle.
+    pub grips: Vec<(V3, V3)>,
     pub flex: [f32; 2],
+    /// Height of the surface each foot was planted on.
+    pub sole_z: [f32; 2],
+    /// Simple shapes of the equipment; hands, feet and head stay out of them.
+    pub solid: Vec<super::settle::Solid>,
+    /// Hands closed on a handle stay where they are.
+    pub held: [bool; 2],
+    pub held_r: [f32; 2],
+    /// Open hands that lie around something round.
+    pub wrap: [bool; 2],
+    pub carry: Vec<super::settle::Carry>,
+    pub neck_now: (f32, f32, f32),
+    /// Round bars drawn for this frame that skin lies against.
+    pub bars: Vec<(V3, V3, f32)>,
 }
 
 impl<'f> Rig<'f> {
@@ -105,7 +121,7 @@ impl<'f> Rig<'f> {
         };
         let leg = |x: &str| -> Option<LegIx> {
             let n = |s: &str| b(&format!("{s}.{x}"));
-            Some(LegIx { thigh: [n("upperleg01")?, n("upperleg02")?], shank: [n("lowerleg01")?, n("lowerleg02")?], foot: n("foot")?, toe: n("toe3-1")? })
+            Some(LegIx { thigh: [n("upperleg01")?, n("upperleg02")?], shank: [n("lowerleg01")?, n("lowerleg02")?], foot: n("foot")?, toe: n("toe3-1")?, toes: [n("toe3-1")?, n("toe3-2")?, n("toe3-3")?] })
         };
         let ix = Ix {
             spine: [b("spine05")?, b("spine04")?, b("spine03")?, b("spine02")?, b("spine01")?],
@@ -144,7 +160,16 @@ impl<'f> Rig<'f> {
             load: Vec::new(),
             prop: Mesh::default(),
             gear: Vec::new(),
+            grips: Vec::new(),
             flex: [0.0; 2],
+            sole_z: [0.0; 2],
+            solid: Vec::new(),
+            held: [false; 2],
+            held_r: [0.0145; 2],
+            wrap: [false; 2],
+            carry: Vec::new(),
+            neck_now: (0.0, 0.0, 0.0),
+            bars: Vec::new(),
             ix,
             fig,
         })
@@ -157,6 +182,14 @@ impl<'f> Rig<'f> {
         self.load.clear();
         self.prop = Mesh::default();
         self.gear.clear();
+        self.grips.clear();
+        self.sole_z = [0.0; 2];
+        self.solid.clear();
+        self.bars.clear();
+        self.held = [false; 2];
+        self.wrap = [false; 2];
+        self.carry.clear();
+        self.neck_now = (0.0, 0.0, 0.0);
         (self.trunk, self.pelvis) = (M3::ID, M3::ID);
     }
 
@@ -245,6 +278,7 @@ impl<'f> Rig<'f> {
     }
     /// Head relative to the chest: nod, tilt to the left, turn to the left.
     pub fn neck(&mut self, nod: f32, tilt: f32, turn: f32) {
+        self.neck_now = (nod, tilt, turn);
         let n = self.ix.neck;
         for (i, b) in n.into_iter().chain([self.ix.head]).enumerate() {
             let k = (i + 1) as f32 / 4.0;
@@ -305,6 +339,7 @@ impl<'f> Rig<'f> {
         self.plant_r(x, v3(s * lat, -fwd, z), r, M3::rot(V3::Z, s * (out + 2.0)) * (-V3::Y));
     }
     pub fn plant_r(&mut self, x: usize, ball: V3, r: M3, pole: V3) {
+        self.sole_z[x] = ball.z;
         let g = &self.ix.leg[x];
         let t = self.rest(g.toe);
         let off = self.rest(g.foot) - v3(t.x, t.y, 0.0);
@@ -313,6 +348,159 @@ impl<'f> Rig<'f> {
         self.solve();
         let ahead = (w - self.hip(x)).unit().dot(pole.unit()).max(0.0);
         self.leg_ik(x, w, pole.unit() + V3::Z * ahead, Some(r));
+    }
+    // ---- small moves used when something is in the way
+    /// Heel, ankle and calf with the thickness around them.
+    pub fn calf_points(&self, x: usize) -> [(V3, f32); 3] {
+        let g = &self.ix.leg[x];
+        let a = self.rest(g.foot);
+        let (k, f) = (self.knee(x), self.foot(x));
+        [(self.xf[g.foot].at(v3(a.x, a.y + 0.03, 0.045)), 0.034), (k.lerp(f, 0.85), 0.040), (k.lerp(f, 0.6), 0.050)]
+    }
+    pub fn sole_points(&self, x: usize) -> [V3; 4] {
+        let g = &self.ix.leg[x];
+        let (a, t) = (self.rest(g.foot), self.rest(g.toe));
+        let xf = self.xf[g.foot];
+        [v3(a.x, a.y + 0.045, 0.0), v3(a.x, a.y, 0.0), v3(t.x - 0.025, t.y, 0.0), v3(t.x + 0.025, t.y, 0.0)].map(|p| xf.at(p))
+    }
+    pub fn toe_tip(&self, x: usize) -> V3 {
+        let g = &self.ix.leg[x];
+        let t = self.fig.bones[g.toes[2]].tail;
+        self.xf[g.foot].at(v3(t.x, t.y, 0.004))
+    }
+    /// Turns the foot at the ankle about a world axis.
+    pub fn turn_foot(&mut self, x: usize, axis: V3, deg: f32) {
+        let g = &self.ix.leg[x];
+        let (f, t) = (g.foot, g.toes);
+        let r = M3::rot(axis, deg) * self.xf[f].r;
+        self.rot[f] = Some(r);
+        self.set(&t, r);
+        self.solve();
+    }
+    pub fn move_foot(&mut self, x: usize, d: V3) {
+        let g = &self.ix.leg[x];
+        let r = self.xf[g.foot].r;
+        let (h, k, f) = (self.hip(x), self.knee(x), self.foot(x));
+        let mut pole = (k - h.lerp(f, 0.5)).off((f - h).unit());
+        if pole.len() < 0.01 {
+            pole = self.pelvis * -V3::Y;
+        }
+        self.sole_z[x] += d.z;
+        self.leg_ik(x, f + d, pole, Some(r));
+    }
+    pub fn palm_points(&self, x: usize) -> [V3; 4] {
+        let a = &self.ix.arm[x];
+        let k = |i: usize| self.pos(a.fingers[i]);
+        let w = self.pos(a.wrist);
+        [w, w.lerp(k(6), 0.5), k(3), k(12)]
+    }
+    pub fn move_hand(&mut self, x: usize, d: V3) {
+        let Some(r) = self.rot[self.ix.arm[x].wrist] else { return };
+        let was: Vec<Option<M3>> = self.ix.arm[x].fingers.iter().map(|&i| self.rot[i]).collect();
+        let (s, e, w) = (self.shoulder(x), self.elbow(x), self.wrist(x));
+        let mut pole = (e - s.lerp(w, 0.5)).off((w - s).unit());
+        if pole.len() < 0.01 {
+            pole = self.trunk * v3(sg(x) * 0.4, 1.0, -0.4);
+        }
+        let (u, f, p) = two_bone(s, w + d, self.uarm, self.farm, pole, 150.0);
+        self.limb(x, u, f, Hand::Flat(r), -p, 0.0);
+        for (i, m) in self.ix.arm[x].fingers.into_iter().zip(was) {
+            self.rot[i] = m;
+        }
+        self.solve();
+    }
+    pub fn finger(&self, x: usize, k: usize) -> [M3; 3] {
+        let f = self.ix.arm[x].fingers;
+        std::array::from_fn(|i| self.xf[f[k * 3 + i]].r)
+    }
+    pub fn finger_points(&self, x: usize, k: usize) -> [V3; 3] {
+        let f = self.ix.arm[x].fingers;
+        let t = f[k * 3 + 2];
+        [self.pos(f[k * 3 + 1]), self.pos(t), self.xf[t].at(self.fig.bones[t].tail)]
+    }
+    /// Opens a finger from `was`: straight at 1, bent back a little beyond.
+    pub fn open_finger(&mut self, x: usize, k: usize, was: &[M3; 3], by: f32) {
+        let a = &self.ix.arm[x];
+        let f: [usize; 3] = std::array::from_fn(|i| a.fingers[k * 3 + i]);
+        let Some(w) = self.rot[a.wrist] else { return };
+        let palm = self.fig.grips[0][x].palm.unit();
+        for (i, j) in f.into_iter().enumerate() {
+            let b = &self.fig.bones[j];
+            let t = (b.tail - b.head).unit();
+            let flat = if k == 0 { t } else { t.off(palm).unit() };
+            let ax = t.cross(flat);
+            let m = if ax.len() > 1e-7 { M3::rot(ax, deg_between(t, flat)) } else { M3::ID };
+            let back = M3::rot(flat.cross(palm), -36.0 * (by - 1.0).max(0.0));
+            let to = w * back * m;
+            let q = by.min(1.0);
+            let (c0, c1) = (was[i].0.lerp(to.0, q).unit(), was[i].1.lerp(to.1, q));
+            let y = c1.off(c0).unit();
+            self.rot[j] = Some(M3(c0, y, c0.cross(y)));
+        }
+        self.solve();
+    }
+    /// Closes a finger from `was` towards a fist.
+    pub fn curl_finger(&mut self, x: usize, k: usize, was: &[M3; 3], by: f32) {
+        let a = &self.ix.arm[x];
+        let f: [usize; 3] = std::array::from_fn(|i| a.fingers[k * 3 + i]);
+        let Some(w) = self.rot[a.wrist] else { return };
+        let fist = self.grip_ix(0.009);
+        for (i, j) in f.into_iter().enumerate() {
+            let to = w * self.fig.grips[fist][x].fingers[k * 3 + i];
+            let c0 = was[i].0.lerp(to.0, by).unit();
+            let y = was[i].1.lerp(to.1, by).off(c0).unit();
+            self.rot[j] = Some(M3(c0, y, c0.cross(y)));
+        }
+        self.solve();
+    }
+    /// Balls that fill the legs and the trunk, for things carried close to them.
+    pub fn body_balls(&self) -> Vec<(V3, f32)> {
+        let mut v = Vec::with_capacity(24);
+        let k = if self.female { 0.92 } else { 1.0 };
+        for x in LR {
+            let (h, n, f) = (self.hip(x), self.knee(x), self.foot(x));
+            for (t, r) in [(0.08, 0.098), (0.3, 0.088), (0.5, 0.080), (0.7, 0.070), (0.9, 0.060)] {
+                v.push((h.lerp(n, t), r * k));
+            }
+            for (t, r) in [(0.1, 0.058), (0.3, 0.060), (0.55, 0.050), (0.8, 0.040)] {
+                v.push((n.lerp(f, t), r * k));
+            }
+        }
+        let (h, c) = (self.hips(), self.chest());
+        for t in [0.1, 0.35, 0.6, 0.82] {
+            for s in [-1.0, 1.0] {
+                v.push((h.lerp(c, t) + self.trunk * v3(s * 0.065, (self.back - self.front) * 0.5 - 0.01, 0.0), (self.front + self.back) * 0.5));
+            }
+        }
+        v
+    }
+    /// Back, crown, forehead and sides of the head with the thickness around them.
+    pub fn skull_points(&self) -> [(V3, f32); 3] {
+        let (c, r) = (self.head(), self.head_rot());
+        [(c + r * v3(0.0, 0.015, 0.02), 0.088), (c + r * v3(0.0, -0.02, 0.03), 0.085), (c + r * v3(0.0, 0.0, 0.05), 0.085)]
+    }
+    /// Bends the toes where the ground is in their way, as they do under a lifted heel.
+    pub fn bend_toes(&mut self) {
+        for x in LR {
+            let (foot, toes) = (self.ix.leg[x].foot, self.ix.leg[x].toes);
+            let f = self.xf[foot].r;
+            let j = self.toe(x);
+            let tip = self.fig.bones[toes[2]].tail - self.rest(toes[0]);
+            let tip = v3(tip.x, tip.y, -self.rest(toes[0]).z + 0.004);
+            let z = self.sole_z[x];
+            if j.z - z > 0.14 || j.z < z - 0.03 {
+                continue;
+            }
+            let mut deg = 0.0;
+            while deg < 80.0 && (j + f * (M3::rot(V3::X, -deg) * tip)).z < z - 0.002 {
+                deg += 2.0;
+            }
+            if deg > 0.0 {
+                let r = f * M3::rot(V3::X, -deg);
+                self.set(&toes, r);
+            }
+        }
+        self.solve();
     }
     /// Forward position of the ball of the foot when standing at rest.
     pub fn ball_fwd(&self) -> f32 {
@@ -395,6 +583,8 @@ impl<'f> Rig<'f> {
     }
     /// Wrist at `w`, elbow towards `pole` (world).
     pub fn reach(&mut self, x: usize, w: V3, pole: V3, hand: Hand, up: f32, fwd: f32, curl: f32) -> M3 {
+        self.held[x] = false;
+        self.wrap[x] = false;
         self.solve();
         let e = deg_between(w - self.shoulder(x), self.trunk * (-V3::Z));
         self.girdle(x, e, up, fwd);
@@ -415,6 +605,8 @@ impl<'f> Rig<'f> {
             let r = self.reach(x, w, pole, Hand::Axis(axis), up, fwd, curl);
             w = h - r * off;
         }
+        self.held[x] = true;
+        self.held_r[x] = radius;
         self.close(x, radius);
     }
     /// Palm flat on a surface at `p` with the fingers pointing along `dir`; `n` points out of the surface.

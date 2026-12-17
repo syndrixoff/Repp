@@ -2,7 +2,11 @@
 mod base;
 pub mod catalog;
 mod floor;
+mod contact;
+pub use contact::PARTS;
 mod gear;
+mod machine;
+mod settle;
 mod lower;
 mod rig;
 mod upper;
@@ -252,6 +256,7 @@ impl Studio {
             }
         }
         r.solve();
+        r.settle();
     }
 
     /// Solves the pose at `clock`, with the hips shifted so the body stays balanced over its feet.
@@ -296,6 +301,7 @@ impl Studio {
         let n = 12;
         let len = self.len(s);
         let mut shifts = Vec::new();
+        let mut machine = false;
         let (mut lo, mut hi) = (v3(9.0, 9.0, 9.0), v3(-9.0, -9.0, -9.0));
         {
             let Some(fig) = (if female { &self.female } else { &self.male }) else { return };
@@ -313,6 +319,7 @@ impl Studio {
                     }
                 }
                 shifts.push(r.shift);
+                machine |= r.gear.iter().any(|g| g.0.ends_with("_arm") && g.0 != "landmine_arm");
                 for p in r.landmarks() {
                     lo = v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
                     hi = v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
@@ -329,7 +336,7 @@ impl Studio {
         }
         let c = lo.lerp(hi, 0.5);
         let d = hi - lo;
-        let size = (d.x * d.x + d.y * d.y).sqrt().max(d.z).max(1.05);
+        let size = (d.x * d.x + d.y * d.y).sqrt().max(d.z).max(1.05) * if machine { 1.34 } else { 1.0 };
         self.frames.insert(key, (c, size));
     }
 
@@ -366,8 +373,9 @@ impl Studio {
         let mut style = style(s, female, yaw);
         style.lift = Some((r.head_bone(), 0.8));
         if !self.gear_only {
+            let press = settle::Press::new(&r);
             for p in &fig.parts {
-                c.skinned(p, lod, &r.xf, &style);
+                c.skinned_around(p, lod, &r.xf, &style, &|q| press.at(q));
             }
         }
         c.mesh(&r.prop, Xf::ID, 1.15);
@@ -568,7 +576,22 @@ fn face_main_muscle(mut s: catalog::Spec) -> catalog::Spec {
 }
 
 pub fn spec_for(id: usize, name: &str, equipment: &str, muscle: &str) -> Spec {
-    face_main_muscle({
-    spec(id, name, equipment, muscle)
-    })
+    let mut s = spec(id, name, equipment, muscle);
+    if name.starts_with("Fingerboard") {
+        s.o.sup = -91.0;
+    }
+    let mut s = face_main_muscle(s);
+    // seen from the side where the weight stack does not stand in the way
+    s.yaw = match id {
+        12 | 329 => 305.0,
+        211 => 300.0,
+        14 | 865 => 100.0,
+        301 => 318.0,
+        316 => 25.0,
+        168 => 38.0,
+        172 => 145.0,
+        29 => 60.0,
+        _ => s.yaw,
+    };
+    s
 }

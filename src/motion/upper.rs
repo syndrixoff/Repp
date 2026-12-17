@@ -16,7 +16,7 @@ fn post(r: &mut Rig, o: &O) {
         } else if o.g == G::Machine {
             r.machine_seat(4.0, true);
         } else {
-            r.stool(z - 0.10);
+            r.seat_bench(z - 0.10);
         }
     } else {
         r.stand(0.135, 10.0);
@@ -52,7 +52,7 @@ pub fn curl(r: &mut Rig, o: &O, a: f32, t: f32) {
             for x in LR {
                 r.plant(x, 0.30, r.thigh * 0.8, 0.0, 22.0, 0.0);
             }
-            r.stool(z - 0.10);
+            r.seat_bench(z - 0.10);
         }
         7 => {
             r.supine(r.seat_z() + 0.08, 55.0, r.thigh + 0.04);
@@ -183,7 +183,7 @@ pub fn load(r: &mut Rig, o: &O, from: V3, goblet: bool) {
 pub fn wrist(r: &mut Rig, o: &O, a: f32, _t: f32) {
     let z = r.seat_z() + 0.05;
     r.sit(z, 30.0);
-    r.stool(z - 0.10);
+    r.seat_bench(z - 0.10);
     for &x in o.sides() {
         let k = r.knee(x);
         let w = k + v3(0.0, -0.045, 0.095);
@@ -199,7 +199,12 @@ pub fn wrist(r: &mut Rig, o: &O, a: f32, _t: f32) {
             _ => 0.0,
         };
         r.reach(x, w, v3(sg(x) * 0.5, 1.0, 0.1), Hand::Sup(sup), 0.0, 6.0, c);
-        r.close(x, if o.g == G::None { 0.009 } else { 0.0145 });
+        r.close(x, if o.g == G::None { 0.0175 } else { 0.0145 });
+        if o.g == G::None && o.k == 2 {
+            r.solve();
+            let (c, a, _) = r.handle(x, 0.0175);
+            r.place("flexbar", c, M3(a, a.cross(V3::Y).cross(a).unit(), a.cross(V3::Y).unit()), v3(0.30, 0.0175, 0.0175));
+        }
     }
     r.idle(o, false);
     load(r, o, v3(0.0, -0.9, 0.1), false);
@@ -233,8 +238,8 @@ pub fn grip_hold(r: &mut Rig, o: &O, a: f32, _t: f32) {
             r.solve();
             let (c, ax, n) = r.handle(x, 0.0175);
             let j = c + ax * 0.06;
-            r.prop.tube(&[(j, 0.006), (c - ax * 0.05 + n * mix(0.030, 0.006, a), 0.009)], 8, IRON);
-            r.prop.tube(&[(j, 0.006), (c - ax * 0.05 - n * 0.012, 0.009)], 8, IRON);
+            // the spring sits above the fist, the two grips close as the hand closes
+            r.place("gripper", j - ax * 0.03 + n * 0.006, M3(n, ax, n.cross(ax)), v3(mix(0.17, 0.10, a), 0.16, 0.16));
         }
         r.idle(o, false);
     } else {
@@ -417,10 +422,14 @@ pub fn press(r: &mut Rig, o: &O, a: f32, t: f32) {
 /// Bar pivoting on the floor in front, its free end at `h`.
 pub fn landmine(r: &mut Rig, h: V3) {
     let p = v3(0.0, h.y - (2.1f32.powi(2) - h.z * h.z).max(0.2).sqrt(), 0.05);
-    let d = (h - p).unit();
+    let d = (h - p - V3::Z * 0.045).unit();
     r.prop.tube(&[(p, 0.014), (p + d * 1.72, 0.014), (p + d * 1.73, 0.025), (h + d * 0.08, 0.025)], 10, STEEL);
     r.plate(p + d * 1.80, d, 0.17);
-    r.prop.cuboid(Xf::new(M3::ID, v3(p.x, p.y, 0.02)), v3(0.16, 0.16, 0.02), 0.005, FRAME);
+    r.gear.push(("landmine", Xf::new(M3::ID, v3(p.x, p.y, 0.0))));
+    // the tube of the model points half way up along +y
+    let (sx, k) = (V3::X.off(d).unit(), std::f32::consts::FRAC_1_SQRT_2);
+    let e = sx.cross(d);
+    r.gear.push(("landmine_arm", Xf::new(M3(sx, (d - e) * k, (d + e) * k), p + V3::Z * 0.045)));
     r.load.push((h, 0.1));
 }
 
@@ -598,6 +607,7 @@ pub fn shrug(r: &mut Rig, o: &O, a: f32, _t: f32) {
             }
             chest_pad(r, 55.0);
         }
+        3 if o.g == G::Machine => return r.shrug_machine(a),
         3 => post(r, &O { seated: true, ..*o }),
         _ => r.stand(0.14, 8.0),
     }
@@ -941,6 +951,9 @@ pub fn fly(r: &mut Rig, o: &O, a: f32, t: f32) {
 
 /// Pressing forward while seated or standing. k: 0 machine, 1 standing cable/band, 2 svend squeeze, 3 punches
 pub fn chest_machine(r: &mut Rig, o: &O, a: f32, t: f32) {
+    if o.k == 0 && o.inc > 0.0 && o.g == G::Machine {
+        return r.incline_machine(a);
+    }
     match o.k {
         0 => {
             let z = r.seat_z() + 0.06;
@@ -1075,6 +1088,9 @@ pub fn pullover(r: &mut Rig, o: &O, a: f32, _t: f32) {
 /// Rows. k: 0 bent over, 1 one arm on a bench, 2 chest supported, 3 seated cable, 4 inverted, 5 T-bar/landmine,
 /// 6 renegade, 7 standing cable/band, 8 machine seated, 9 gorilla, 10 kneeling cable, 11 high elbows (rear delt)
 pub fn row(r: &mut Rig, o: &O, a: f32, t: f32) {
+    if o.k == 8 && o.inc > 0.0 {
+        return r.row_machine([a, a]);
+    }
     let l = r.arm_len() * 0.985;
     let rad = if matches!(o.g, G::Db | G::Kb) { 0.0175 } else { 0.0145 };
     match o.k {
@@ -1375,6 +1391,11 @@ pub fn pullup(r: &mut Rig, o: &O, a: f32, t: f32) {
                 r.prop.rod(v3(sg(x) * w, 0.12, z), v3(sg(x) * w, -0.14, z), 0.0155, STEEL);
             }
         }
+        // fingertips on the lower edge of a board on the wall
+        _ if o.sup == -91.0 => {
+            r.place("hangboard", v3(0.0, -0.02, z + 0.045), M3::ID, v3(0.72, 0.72, 0.72));
+            r.prop.cuboid(Xf::new(M3::ID, v3(0.0, -0.06, z + 0.06)), v3(0.46, 0.012, 0.16), 0.004, FRAME);
+        }
         _ => r.high_bar(v3(0.0, 0.0, z), 0.72),
     }
     if o.k == 7 {
@@ -1392,9 +1413,7 @@ pub fn pullup(r: &mut Rig, o: &O, a: f32, t: f32) {
         }
     }
     if o.heavy {
-        let h = r.hips();
-        r.plate(h + v3(0.0, -0.16, -0.36), V3::Y, 0.15);
-        r.cable(h + v3(0.0, -0.13, 0.02), h + v3(0.0, -0.16, -0.22));
+        r.dip_belt();
     }
 }
 pub fn ring(r: &mut Rig, h: V3, along: V3) {
@@ -1446,20 +1465,7 @@ pub fn dip(r: &mut Rig, o: &O, a: f32, _t: f32) {
                 r.gear.push(("bench", Xf::new(M3::rot(V3::Z, 90.0), v3(0.0, 0.26, 0.0))));
             }
         }
-        3 => {
-            let z = r.seat_z() + 0.06;
-            r.sit(z, 4.0);
-            r.machine_seat(4.0, true);
-            for x in LR {
-                let s = r.shoulder(x);
-                let y = s.y - 0.10;
-                let hi = v3(sg(x) * 0.27, y, s.z - 0.26);
-                let lo = v3(sg(x) * 0.27, y, s.z - l * 0.97);
-                r.hold(x, hi.lerp(lo, a), FW, 0.0145, v3(sg(x) * 0.3, 1.0, 0.2), 4.0 * (1.0 - a), 0.0);
-                let h = r.stub(x, 0.0145);
-                r.lever(v3(h.x, r.hips().y + 0.5, 0.70), h + v3(0.0, 0.07, 0.0));
-            }
-        }
+        3 => r.dip_machine(a),
         _ => {
             let z = 1.24 * r.s();
             let pitch = mix(4.0, if o.sup > 0.0 { 12.0 } else { 26.0 }, a);
@@ -1493,9 +1499,7 @@ pub fn dip(r: &mut Rig, o: &O, a: f32, _t: f32) {
                 r.stack(0.85);
             }
             if o.heavy {
-                let h = r.hips();
-                r.plate(h + v3(0.0, -0.16, -0.36), V3::Y, 0.15);
-                r.cable(h + v3(0.0, -0.13, 0.02), h + v3(0.0, -0.16, -0.22));
+                r.dip_belt();
             }
         }
     }

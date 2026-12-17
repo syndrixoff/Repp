@@ -102,4 +102,87 @@ bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.import_scene.gltf(file
 M = np.array(o.matrix_world); X = np.array([v.co[:] for v in o.data.vertices]) @ M[:3, :3].T + M[:3, 3]; X = (X - mid(X)) / np.ptp(X, axis=0); ca = o.data.color_attributes.new('c', 'FLOAT_COLOR', 'POINT'); lum = np.tile([.62, .47, .31, 1.], (len(X), 1)); ca.data.foreach_set('color', lum.ravel().astype('f')); save('plyo', o, X, 900)
 # weight stack tower of the cable row: floor at 0, 1.5 high, its back at y 0
 o, X = load(G + '18_seated_cable_row.glb'); keep = X[:, 1] < X[:, 1].min() + .135; X = crop(o, X, keep); X = (X - mid(X)) / np.ptp(X, axis=0) * [.46, .24, 1.55]; X[:, 2] -= X[:, 2].min(); X[:, 1] *= -1; X[:, 0] *= -1; dim(o, .13); save('tower', o, X, 900, .010)
+# ---- one shape per item, made to unit size; the app stretches it to the size it needs
+F = root + '/../equipment_final/'
+
+
+def fresh(f, swap=None, yaw=0):
+    """Model f; swap = order and signs of the axes."""
+    o, X = load(F + f + '.glb', yaw)
+    if swap: X = X[:, swap[0]] * swap[1]
+    return o, X
+
+
+def paint(o, X, f):
+    """Colours from f(points) -> n x 3, or the model's own ones lifted so that black parts show on a dark page."""
+    ca = o.data.color_attributes
+    if callable(f):
+        for a in list(ca): ca.remove(a)
+        c = np.c_[f(X) / 1.75, np.ones(len(X))]; a = ca.new('c', 'BYTE_COLOR', 'POINT'); a.data.foreach_set('color_srgb', c.ravel().astype('f')); return
+    a = ca[0]; c = np.empty(len(a.data) * 4, 'f'); a.data.foreach_get('color_srgb', c); c = c.reshape(-1, 4); c[:, :3] = (f * .5 + .62 * c[:, :3]).clip(0, .52);   # the app shows equipment 1.9 times brighter
+    a.data.foreach_set('color_srgb', c.ravel())
+
+
+def unit(X, size, about=None):
+    X = X - mid(X); return X * (np.array(size, float) / np.ptp(X, axis=0))
+
+
+o, X = fresh('04_weight_plate', ([1, 0, 2], [1, -1, 1])); X = unit(X, (1, 2, 2)); r = lambda X: np.linalg.norm(X[:, 1:], axis=1)
+paint(o, X, lambda X: np.where(r(X)[:, None] < .17, [[.66, .67, .70]], np.where((r(X)[:, None] > .62) & (r(X)[:, None] < .70), [[.40, .41, .45]], [[.27, .28, .31]]))); save('plate', o, X, 1500)
+o, X = fresh('61_stability_ball'); X = unit(X, (2, 2, 2)); paint(o, X, .10); save('stability_ball', o, X, 1500)
+o, X = fresh('62_medicine_ball'); X = unit(X, (2, 2, 2)); paint(o, X, lambda X: np.where((np.floor(np.arctan2(X[:, 2], X[:, 0]) / np.pi * 4).astype(int) % 2 == 0)[:, None] & (np.abs(X[:, 1:2]) < .96), [[.93, .72, .12]], [[.20, .20, .22]])); save('medicine_ball', o, X, 3000)
+o, X = fresh('63_balance_dome'); X = unit(X, (2, 2, 1)) + [0, 0, .5]; paint(o, X, .12); save('dome', o, X, 1600)
+o, X = fresh('64_foam_roller'); ax = int(np.argmax(np.ptp(X, axis=0)))
+if ax: X = X[:, [1, 0, 2] if ax == 1 else [2, 1, 0]] * [1, -1, 1]
+X = unit(X, (2, 2, 2)); paint(o, X, .10); save('foam', o, X, 1600)
+o, X = fresh('69_sandbag'); ax = int(np.argmax(np.ptp(X, axis=0)))
+if ax: X = X[:, [1, 0, 2] if ax == 1 else [2, 1, 0]] * [1, -1, 1]
+X -= mid(X); X /= np.ptp(X[:, 0]); paint(o, X, .15); save('sandbag', o, X, 1600)
+o, X = fresh('81_step_platform'); X = unit(X, (1, 1, 1)); paint(o, X, .22); save('step', o, X, 1100)
+o, X = fresh('85_hangboard'); X -= mid(X); X /= np.ptp(X[:, 0]); paint(o, X, .05); save('hangboard', o, X, 2600)
+o, X = fresh('84_dip_belt', None, -90); X -= mid(X); X /= np.ptp(X[:, 0]); paint(o, X, .20); save('dip_belt', o, X, 2600)
+o, X = fresh('82_jump_rope', ([2, 1, 0], [1, 1, -1])); X -= mid(X); X *= .17 / np.ptp(X[:, 0]); paint(o, X, .20); save('rope_grip', o, X, 700)
+o, X = fresh('86_flexbar'); X -= mid(X); X[:, 1:] -= np.stack([np.interp(X[:, 0], np.linspace(X[:, 0].min(), X[:, 0].max(), 25), [mid(X[np.abs(X[:, 0] - q) < np.ptp(X[:, 0]) / 24])[k] for q in np.linspace(X[:, 0].min(), X[:, 0].max(), 25)]) for k in (1, 2)], 1)
+X[:, 0] /= np.ptp(X[:, 0]); X[:, 1:] /= np.percentile(np.linalg.norm(X[np.abs(X[:, 0]) < .3][:, 1:], axis=1), 90); paint(o, X, .22); save('flexbar', o, X, 900)
+o, X = fresh('87_hand_gripper'); X -= mid(X); X /= np.ptp(X[:, 1]); paint(o, X, .20); save('gripper', o, X, 1500)
+o, X = fresh('88_floor_sliders'); X = unit(X, (2, 2, 1)); paint(o, X, .25); save('slider', o, X, 500)
+o, X = fresh('83_barbell_pad'); top = X[X[:, 2] > np.percentile(X[:, 2], 99.9) - .02 * np.ptp(X[:, 0])]; cy = mid(top)[1]; zt = X[:, 2].max()
+near = X[(np.abs(X[:, 1] - cy) < .12 * np.ptp(X[:, 0]))]; slab = np.median(X[np.abs(X[:, 1] - cy) > .35 * np.ptp(X[:, 1])][:, 2]); rad = (zt - slab) / 2 * .98; keep = np.linalg.norm(X[:, 1:] - [cy, zt - rad], axis=1) < rad * 1.12
+print('#  pad radius', rad, 'kept', keep.mean()); X = crop(o, X, keep); X -= [mid(X)[0], cy, zt - rad]; L = np.abs(X[np.linalg.norm(X[:, 1:], axis=1) > rad * .8][:, 0]).max(); X = np.c_[X[:, 0] / L, X[:, 1:] / rad]; keep = np.abs(X[:, 0]) < 1.02; X = crop(o, X, keep); paint(o, X, .24); save('bar_pad', o, X, 900)
+# ---- machines: the frame stands on the floor in metres with the seat in the middle (x = 0); moving arms are items of
+# their own with the axle at the origin, cut out along outlines drawn in the side view (y, z)
+def within(X, poly):
+    y, z = X[:, 1], X[:, 2]; r = np.zeros(len(X), bool); P = np.array(poly, float)
+    for a, b in zip(P, np.roll(P, -1, 0)): r ^= ((a[1] > z) != (b[1] > z)) & (y < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1] + 1e-12) + a[0])
+    return r
+
+
+def machine(name, f, height, x0, arm=None, pivot=None, drop=None, move=0., tris=6500, arm_tris=2200, lift=.20, sx=1.):
+    def get():
+        o, X = fresh(f); X = X - mid(X); X *= height / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); X[:, 0] -= x0; paint(o, X, lift); return o, X
+    o, X = get(); sel = arm(X) if arm else np.zeros(len(X), bool); gone = drop(X) if drop else np.zeros(len(X), bool)
+    if arm: A = X[sel]; print('#  ', name, 'arm', A.min(0).round(3), A.max(0).round(3), sel.sum())
+    keep = ~sel & ~gone
+    if not keep.all(): X = crop(o, X, keep)
+    X[:, 0] *= sx; save(name, o, X, tris)
+    if arm:
+        o, X = get(); X = crop(o, X, sel); X = X - [0, *pivot] + [move, 0, 0]; X[:, 0] *= sx; save(name + '_arm', o, X, arm_tris)
+
+
+ab = lambda X: np.abs(X[:, 0])
+machine('dip_seat', '71_seated_dip_machine', 1.95, 0, lambda X: within(X, [(-.52, .80), (-.42, 1.12), (.42, 1.42), (.60, 1.44), (.60, 1.18), (.30, .94), (-.30, .93), (-.39, .79)]) & (ab(X) > .245), (.27, 1.21))
+machine('incline_press', '79_incline_chest_press_machine', 1.85, 0, lambda X: within(X, [(-.50, 1.155), (-.375, 1.02), (-.12, 1.25), (.094, 1.505), (.206, 1.64), (.15, 1.80), (-.15, 1.45)]) & (ab(X) > .25), (.289, 1.755))
+machine('high_row', '75_high_row_machine', 2.0, 0, lambda X: within(X, [(-.47, 1.23), (-.43, .85), (-.27, .85), (-.285, 1.155), (-.1425, 1.342), (.0187, 1.511), (.187, 1.654), (.15, 1.86), (-.15, 1.56)]) & (ab(X) > .20), (.225, 1.89))
+machine('leg_ext', '34_leg_extension', 1.75, -.33, lambda X: within(X, [(-.05, .90), (-.18, .84), (-.375, .30), (-.32, .13), (-.10, .16), (-.1415, .33), (-.225, .47), (-.04, .72)]) & (X[:, 0] < .46), (-.09, .805))
+machine('leg_curl', '35_lying_leg_curl', 1.65, .375, lambda X: within(X, [(.95, .12), (.95, .48), (.70, .54), (.66, .40), (.60, .12)]) & (X[:, 0] < -.05), (.585, .626), move=.375)
+machine('back_seat', '74_seated_back_extension_machine', 1.75, .30, lambda X: (X[:, 2] > .93) & (X[:, 2] < 1.32) & (X[:, 1] > .24) & (X[:, 1] < .66) & (X[:, 0] > -.47), (.476, .836))
+machine('reverse_hyper', '73_reverse_hyper_machine', 1.3, 0, lambda X: (ab(X) < .37) & (X[:, 2] > .15) & (X[:, 2] < 1.0) & (X[:, 1] < -.30), (-.40, .99))
+machine('shrug', '76_shrug_machine', 1.9, 0, lambda X: (ab(X) < .47) & within(X, [(-.78, 1.5), (-.78, 1.9), (-.12, 1.9), (-.05, 1.70), (.36, 1.55), (.36, 1.42), (.10, 1.40), (.06, 1.27), (-.10, 1.27), (-.15, 1.5)]), (.375, 1.49), sx=.62)
+machine('seat_press', '77_horizontal_leg_press', 1.75, -.06, lambda X: (X[:, 1] > .20) & (X[:, 2] > .425) & (X[:, 0] < .27), (0, 0), arm_tris=5000)
+machine('landmine', '67_landmine', .24, 0, lambda X: X[:, 2] > .24 * .46, (-.033, .24 * .40), tris=700, arm_tris=500)
+# one column of the cable station, its pole on the z axis, the user on the -y side; the pulley block slides on the pole
+o, X = fresh('16_cable_station'); X -= mid(X); X *= 2.3 / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); paint(o, X, .20)
+pole = X[(X[:, 0] > 1) & (X[:, 2] > .4) & (X[:, 2] < .9) & (X[:, 1] < -.33) & (X[:, 1] > -.45)]; c = mid(pole); print('#   pole', c, np.ptp(pole, axis=0)); X -= [c[0], c[1], 0]
+right = (X[:, 0] > -.30); block = right & (X[:, 1] < .075) & (X[:, 2] > 1.05) & (X[:, 2] < 1.64); X0 = X.copy(); Y = crop(o, X, right & ~block); save('column', o, Y, 4200)
+o, X = fresh('16_cable_station'); X -= mid(X); X *= 2.3 / np.ptp(X[:, 2]); X[:, 2] -= X[:, 2].min(); paint(o, X, .20); X -= [c[0], c[1], 0]; X = crop(o, X, block & (X[:, 2] > 1.30) & (X[:, 1] > -.205)); print('#   block', X.min(0), X.max(0)); X[:, 2] -= 1.45; save('pulley', o, X, 900)
 w[4:4] = struct.pack('<I', len(items)); open(out, 'wb').write(w); print('#', len(items), 'items', len(w) // 1024, 'KB, packed', len(zlib.compress(bytes(w), 9)) // 1024, 'KB')

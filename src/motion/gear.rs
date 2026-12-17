@@ -1,5 +1,5 @@
 //! Equipment drawn around the pose: bars, benches, cables, bands and machines with moving parts.
-use super::rig::*;
+use super::{rig::*, settle::{Carry, Solid}};
 use min_engine::render_3d::{v3, Xf, M3, V3};
 
 pub const STEEL: [u8; 3] = [168, 171, 178];
@@ -11,6 +11,8 @@ pub const BAND: [u8; 3] = [196, 66, 62];
 pub const ROPE: [u8; 3] = [60, 62, 68];
 pub const MAT: [u8; 3] = [46, 52, 64];
 pub const BALL: [u8; 3] = [92, 112, 140];
+/// Radius of a foam roller on the floor.
+pub const FOAM: f32 = 0.075;
 
 /// Slope of the pad of the decline bench model and its height under the hips.
 const DECLINE: f32 = 14.1;
@@ -19,12 +21,15 @@ const DECLINE_TOP: f32 = 0.536;
 const INCLINE_SEAT: f32 = 0.47;
 
 impl Rig<'_> {
+    /// Ready-made item `name`, stretched along its own axes by `size`.
+    pub fn place(&mut self, name: &'static str, c: V3, m: M3, size: V3) {
+        self.gear.push((name, Xf::new(M3(m.0 * size.x, m.1 * size.y, m.2 * size.z), c)));
+    }
     /// Barbell through `c` along `dir`; `plate` is the plate radius (0 = empty).
     pub fn barbell(&mut self, c: V3, dir: V3, len: f32, plate: f32) {
         let d = dir.unit();
         let h = len * 0.5;
         let in_ = h - 0.42f32.min(len * 0.19);
-        let p = &mut self.prop;
         let up = hang(d, -V3::Z);
         if (1.2..1.3).contains(&len) {
             self.gear.push(("ez_bar", Xf::new(M3(d * (len / 1.22), up.1, up.2), c)));
@@ -34,8 +39,8 @@ impl Rig<'_> {
         for s in [-1.0, 1.0] {
             if plate > 0.0 {
                 let a = in_ + 0.02;
-                p.tube(&[(c + d * (s * a), plate - 0.008), (c + d * (s * (a + 0.006)), plate), (c + d * (s * (a + 0.034)), plate), (c + d * (s * (a + 0.040)), plate - 0.008)], 28, IRON);
-                p.tube(&[(c + d * (s * (a + 0.0405)), plate * 0.62), (c + d * (s * (a + 0.0425)), plate * 0.62)], 24, FRAME);
+                self.gear.push(("plate", Xf::new(M3(d * 0.042, up.1 * plate, up.2 * plate), c + d * (s * (a + 0.020)))));
+                let p = &mut self.prop;
                 p.tube(&[(c + d * (s * (a + 0.042)), 0.045), (c + d * (s * (a + 0.052)), 0.042)], 14, STEEL);
             }
         }
@@ -53,8 +58,32 @@ impl Rig<'_> {
     pub fn in_hand(&mut self, x: usize, name: &'static str, r: f32, down: V3) {
         self.solve();
         let (c, a, _) = self.handle(x, r);
-        self.gear.push((name, Xf::new(hang(a, down), c)));
+        let m = hang(a, down);
+        self.carried(name, [x == L, x == R], c, m);
+        self.gear.push((name, Xf::new(m, c)));
         self.load.push((c, 0.10));
+    }
+    /// Notes a weight that is about to be added, so that it can be kept away from the body.
+    pub fn carried(&mut self, name: &str, hands: [bool; 2], c: V3, m: M3) {
+        let fill = match name {
+            "kettlebell" => vec![(m.2 * -0.165, 0.088)],
+            "dumbbell" => vec![(m.0 * 0.098, 0.052), (m.0 * -0.098, 0.052)],
+            _ => return,
+        };
+        self.carry.push(Carry { hands, item: self.gear.len(), at: c, fill });
+    }
+    /// Ball held between both palms.
+    pub fn hold_ball(&mut self, c: V3, r: f32) {
+        self.solve();
+        for x in LR {
+            let s = self.shoulder(x);
+            let to = (s - c).unit();
+            let n = (self.trunk * V3::X * (sg(x) * 0.9) + to * 0.28 - V3::Z * 0.18).unit();
+            let dir = (c - s).off(n).unit();
+            self.palm(x, c + n * (r - 0.004), dir, n, self.dir(x, 1.0, 0.3, -0.7));
+            self.wrap[x] = true;
+        }
+        self.ball_at(c, r, BALL);
     }
     pub fn dumbbell(&mut self, x: usize) {
         self.solve();
@@ -74,17 +103,23 @@ impl Rig<'_> {
         c
     }
     pub fn plate(&mut self, c: V3, axis: V3, r: f32) {
-        let a = axis.unit();
-        self.prop.tube(&[(c - a * 0.02, r - 0.008), (c - a * 0.014, r), (c + a * 0.014, r), (c + a * 0.02, r - 0.008)], 28, IRON);
-        self.prop.tube(&[(c - a * 0.023, r * 0.3), (c + a * 0.023, r * 0.3)], 16, STEEL);
+        self.solid.push(Solid::Rod(c - axis.unit() * 0.02, c + axis.unit() * 0.02, r));
+        let m = hang(axis, if axis.unit().z.abs() > 0.9 { V3::Y } else { -V3::Z });
+        self.place("plate", c, m, v3(0.042, r, r));
         self.load.push((c, 0.12));
     }
     pub fn ball_at(&mut self, c: V3, r: f32, col: [u8; 3]) {
-        self.prop.ball(Xf::new(M3::ID, c), v3(r, r, r), -1.0, if r > 0.2 { 28 } else { 20 }, col);
+        self.solid.push(Solid::Ball(c, r));
+        if col == BALL {
+            self.place(if r > 0.2 { "stability_ball" } else { "medicine_ball" }, c, M3::ID, v3(r, r, r));
+        } else {
+            self.prop.ball(Xf::new(M3::ID, c), v3(r, r, r), -1.0, 20, col);
+        }
     }
 
     // ---- benches and supports
     pub fn pad(&mut self, c: V3, r: M3, half: V3) {
+        self.solid.push(Solid::Slab(r, c, half, half.z < half.x.min(half.y)));
         self.prop.cuboid(Xf::new(r, c), half, 0.016, PAD);
     }
     pub fn post(&mut self, a: V3, b: V3) {
@@ -95,7 +130,7 @@ impl Rig<'_> {
         let t = if deg.abs() < 1.0 { self.lie } else { self.back } + 0.035;
         if deg.abs() < 1.0 {
             let z = hip.z - t + 0.005;
-            self.gear.push(("bench", Xf::new(M3(V3::X, V3::Y, v3(0.0, 0.0, (z + 0.03).max(0.1) / 0.44)), v3(hip.x, hip.y + 0.30, 0.0))));
+            self.gear.push(("bench", Xf::new(M3(V3::X, V3::Y, v3(0.0, 0.0, (z + 0.015).max(0.1) / 0.44)), v3(hip.x, hip.y + 0.44, 0.0))));
             return;
         }
         let m = M3::rot(V3::X, deg);
@@ -112,6 +147,7 @@ impl Rig<'_> {
             let k = (seat - (hip - n * t).z) / d.z;
             let crease = hip - n * t + d * k;
             let lean = M3::rot(V3::X, (deg - name.1) * 0.5);
+            self.solid.push(Solid::Slab(m, crease + d * 0.42 - n * 0.05, v3(0.14, 0.42, 0.05), true));
             self.gear.push((name.0, Xf::new(lean * M3(V3::X, V3::Y, V3::Z * (seat / INCLINE_SEAT)), v3(hip.x, crease.y, 0.0))));
             return;
         }
@@ -139,7 +175,9 @@ impl Rig<'_> {
     }
     /// Box or step with its top at `z`.
     pub fn step_box(&mut self, c: V3, half: V3) {
-        self.gear.push(("plyo", Xf::new(M3(V3::X * (half.x * 2.0), V3::Y * (half.y * 2.0), V3::Z * (half.z * 2.0)), c)));
+        self.solid.push(Solid::Slab(M3::ID, c, half, true));
+        let name = if half.z < 0.13 { "step" } else { "plyo" };
+        self.gear.push((name, Xf::new(M3(V3::X * (half.x * 2.0), V3::Y * (half.y * 2.0), V3::Z * (half.z * 2.0)), c)));
     }
     /// Stool under a seated figure.
     pub fn stool(&mut self, z: f32) {
@@ -149,6 +187,12 @@ impl Rig<'_> {
         self.post(v3(h.x, h.y - 0.05, 0.02), v3(h.x, h.y - 0.05, z - 0.06));
         self.prop.rod(v3(h.x - 0.2, h.y - 0.05, 0.025), v3(h.x + 0.2, h.y - 0.05, 0.025), 0.025, FRAME);
         self.prop.rod(v3(h.x, h.y - 0.27, 0.025), v3(h.x, h.y + 0.17, 0.025), 0.025, FRAME);
+    }
+    /// Flat gym bench under a seated figure, with its end between the legs.
+    pub fn seat_bench(&mut self, z: f32) {
+        self.solve();
+        let h = self.hips();
+        self.place("bench", v3(h.x, h.y + 0.47, 0.0), M3::ID, v3(1.0, 1.0, (z - 0.012) / 0.44));
     }
     /// Machine seat with an upright back rest leaning back by `lean` degrees and a weight stack behind it.
     pub fn machine_seat(&mut self, lean: f32, stack: bool) {
@@ -179,34 +223,69 @@ impl Rig<'_> {
         self.solve();
         let (c, a, _) = self.handle(x, r);
         self.prop.rod(c - a * 0.065, c + a * 0.065, r, ROPE);
+        self.bars.push((c - a * 0.065, c + a * 0.065, r));
+        self.grips.push((c, a));
         c
     }
     /// Round foam roller pressed against a limb.
     pub fn roller(&mut self, c: V3, dir: V3, half: f32, r: f32) {
         let d = dir.unit();
-        self.prop.tube(&[(c - d * half, r), (c + d * half, r)], 16, PAD);
+        self.solid.push(Solid::Rod(c - d * half, c + d * half, r));
+        if r == FOAM {
+            self.place("foam", c, hang(d, -V3::Z), v3(half, r, r));
+        } else {
+            self.prop.tube(&[(c - d * half, r), (c + d * half, r)], 16, PAD);
+        }
+    }
+    /// Foam sleeve on a bar that lies on the hips.
+    pub fn bar_pad(&mut self, c: V3, dir: V3) {
+        self.place("bar_pad", c, hang(dir, -V3::Z), v3(0.20, 0.042, 0.042));
+    }
+    /// Belt around the hips with a chain that carries a plate.
+    pub fn dip_belt(&mut self) {
+        let h = self.hips();
+        self.place("dip_belt", h + self.pelvis * v3(0.0, (self.back - self.front) * 0.5 - 0.02, 0.06), self.pelvis, v3(0.36, 0.28, 0.36));
+        let c = h + v3(0.0, -0.16, -0.36);
+        self.plate(c, V3::Y, 0.15);
+        self.cable(h + v3(0.0, -0.15, 0.0), c + V3::Z * 0.03);
+    }
+    /// Where a cable, band or strap leaves a hand: at the top of the handle, which is added here.
+    fn from_hand(&mut self, p: V3, to: V3) -> V3 {
+        let Some(i) = self.grips.iter().position(|g| (g.0 - p).len() < 0.004) else { return p };
+        let (c, a) = self.grips[i];
+        let m = hang(a, p - to);
+        self.gear.push(("handle", Xf::new(m, c)));
+        c + m.2 * 0.17
     }
 
     // ---- cables, bands, straps
     pub fn cable(&mut self, from: V3, to: V3) {
+        let from = self.from_hand(from, to);
         self.prop.tube(&[(from, 0.005), (to, 0.005)], 6, STEEL);
     }
     /// Cable to a pulley on an upright column at `to`.
     pub fn pulley(&mut self, from: V3, to: V3) {
+        let to = v3(to.x, to.y, to.z.clamp(0.24, 2.0));
         self.cable(from, to);
-        let side = (to - from).cross(V3::Z).unit();
-        self.prop.tube(&[(to - side * 0.014, 0.045), (to + side * 0.014, 0.045)], 18, IRON);
         let out = v3(to.x - from.x, to.y - from.y, 0.0);
         let out = if out.len() < 0.30 { -V3::Y } else { out.unit() };
-        let c = to + out * 0.07;
-        self.prop.rod(to, c, 0.018, STEEL);
-        // a steel post with the weight stack behind it
-        self.prop.rod(v3(c.x, c.y, 0.0), v3(c.x, c.y, 2.3), 0.03, STEEL);
-        let b = c + out * 0.17;
-        self.gear.push(("tower", Xf::new(M3(V3::Z.cross(out) * -1.0, out, V3::Z), v3(b.x, b.y, 0.0))));
+        // column of a cable station, its pulley block at the height of the cable
+        let p = to + out * 0.15;
+        let m = M3(out.cross(V3::Z), out, V3::Z);
+        self.gear.push(("column", Xf::new(m, v3(p.x, p.y, 0.0))));
+        self.gear.push(("pulley", Xf::new(m, v3(p.x, p.y, to.z))));
+        self.prop.rod(v3(p.x, p.y, 0.10), v3(p.x, p.y, 2.12), 0.036, STEEL);
     }
     /// Stretchy band; thinner the longer it gets.
     pub fn band(&mut self, pts: &[V3]) {
+        let mut pts = pts.to_vec();
+        if let [a, b, ..] = pts[..] {
+            pts[0] = self.from_hand(a, b);
+            let n = pts.len();
+            if n > 2 {
+                pts[n - 1] = self.from_hand(pts[n - 1], pts[n - 2]);
+            }
+        }
         let len: f32 = pts.windows(2).map(|p| (p[1] - p[0]).len()).sum();
         let r = (0.013 - 0.003 * len).clamp(0.006, 0.013);
         let p: Vec<(V3, f32)> = pts.iter().map(|&p| (p, r)).collect();
@@ -235,26 +314,29 @@ impl Rig<'_> {
         self.prop.tube(&p, 8, BAND);
     }
     pub fn strap(&mut self, from: V3, to: V3) {
+        let from = self.from_hand(from, to);
         self.prop.tube(&[(from, 0.010), (to, 0.010)], 6, ROPE);
     }
     /// Overhead bar with two uprights.
     pub fn high_bar(&mut self, c: V3, half: f32) {
         // the hands hold a straight bar; the rack stands behind it
         self.prop.rod(c - V3::X * half, c + V3::X * half, 0.0155, STEEL);
-        self.gear.push(("pull_rack", Xf::new(M3(V3::X * (half * 2.06), V3::Y, V3::Z * (c.z + 0.03)), c + v3(0.0, 0.03, 0.03))));
+        self.bars.push((c - V3::X * half, c + V3::X * half, 0.0155));
+        self.gear.push(("pull_rack", Xf::new(M3(V3::X * (half * 2.06), V3::Y, V3::Z * (c.z + 0.03)), c + v3(0.0, 0.27, 0.0))));
     }
     /// Two parallel bars along y at height `z`, `half` apart from the midline.
     pub fn parallel_bars(&mut self, y: f32, z: f32, half: f32) {
         self.gear.push(("dips", Xf::new(M3(V3::X * half, V3::Y, V3::Z * z), v3(0.0, y, 0.0))));
         for s in [-1.0, 1.0] {
             let x = s * half;
-            self.prop.rod(v3(x, y - 0.32, z), v3(x, y + 0.32, z), 0.0175, STEEL);
+            self.bars.push((v3(x, y - 0.32, z - 0.004), v3(x, y + 0.32, z - 0.004), 0.021));
         }
     }
     pub fn mat(&mut self, y0: f32, y1: f32) {
         self.prop.cuboid(Xf::new(M3::ID, v3(0.0, (y0 + y1) * 0.5, -0.008)), v3(0.34, (y1 - y0) * 0.5, 0.008), 0.004, MAT);
     }
     pub fn wall(&mut self, y: f32) {
+        self.solid.push(Solid::Slab(M3::ID, v3(0.0, y + 0.03, 1.05), v3(0.62, 0.03, 1.05), false));
         self.prop.cuboid(Xf::new(M3::ID, v3(0.0, y + 0.03, 1.05)), v3(0.62, 0.03, 1.05), 0.006, FRAME);
     }
 }

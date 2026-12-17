@@ -175,7 +175,7 @@ impl Rig<'_> {
         self.body(inc - 90.0, 0.0, 0.0, 0.0, 0.0);
         self.hips_at(v3(0.0, 0.0, z));
         for x in LR {
-            self.plant(x, if z > 0.3 { 0.24 } else { 0.15 }, near, 0.0, 8.0, 0.0);
+            self.plant(x, if z > 0.3 { 0.31 } else { 0.15 }, if z > 0.3 { near + 0.08 } else { near }, 0.0, 8.0, 0.0);
         }
     }
     pub fn on_floor(&mut self, near: f32) {
@@ -415,10 +415,12 @@ impl Rig<'_> {
         }
         let up = self.trunk * V3::Z;
         if g == G::Kb {
+            self.carried("kettlebell", [true; 2], c + up * 0.02, self.trunk);
             self.gear.push(("kettlebell", min_engine::render_3d::Xf::new(self.trunk, c + up * 0.02)));
         } else if g == G::Plate {
             self.plate(c, self.trunk * V3::Y, 0.17);
         } else {
+            self.carried("dumbbell", [true; 2], c, self.trunk * M3::rot(V3::Y, 90.0));
             self.gear.push(("dumbbell", min_engine::render_3d::Xf::new(self.trunk * M3::rot(V3::Y, 90.0), c)));
         }
         self.load.push((c, 0.2));
